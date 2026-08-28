@@ -9,8 +9,8 @@ import {
   ScrollView,
   Animated,
   Easing,
-  Dimensions,
 } from "react-native";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { LinearGradient } from "expo-linear-gradient";
 import { analyzeProductImage } from "@/services/aiVision";
@@ -21,14 +21,11 @@ import { Ionicons } from "@expo/vector-icons";
 import {
   GlowButton,
   GlassCard,
-  StatCard,
   FloatingOrbs,
 } from "@/components/UI";
 import { QuantityPicker } from "@/components/QuantityPicker";
 import { ShopSelector } from "@/components/ShopSelector";
 import type { AnalyzedProduct } from "@/types/database";
-
-const { width } = Dimensions.get("window");
 
 export default function ManagerCameraScan() {
   const { shops } = useShops();
@@ -37,7 +34,10 @@ export default function ManagerCameraScan() {
   const [result, setResult] = useState<AnalyzedProduct | null>(null);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
-  const { upsertItem, items } = useInventoryStore();
+  const [showCamera, setShowCamera] = useState(true);
+  const cameraRef = useRef<any>(null);
+  const { upsertItem } = useInventoryStore();
+  const [permission, requestPermission] = useCameraPermissions();
 
   useEffect(() => {
     if (shops.length > 0 && !selectedShop) {
@@ -52,7 +52,6 @@ export default function ManagerCameraScan() {
   const cameraBorder = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    // Scanning line animation
     if (analyzing) {
       Animated.loop(
         Animated.timing(scanLineAnim, {
@@ -72,12 +71,12 @@ export default function ManagerCameraScan() {
 
   const processImage = async (uri: string) => {
     setCapturedImage(uri);
+    setShowCamera(false);
     setAnalyzing(true);
     setResult(null);
     resultSlide.setValue(30);
     resultOpacity.setValue(0);
 
-    // Animate camera border glow during scan
     Animated.loop(
       Animated.sequence([
         Animated.timing(cameraBorder, {
@@ -96,7 +95,6 @@ export default function ManagerCameraScan() {
     try {
       const analyzed = await analyzeProductImage(uri);
 
-      // Animate result in
       Animated.parallel([
         Animated.spring(resultSlide, {
           toValue: 0,
@@ -112,46 +110,58 @@ export default function ManagerCameraScan() {
       ]).start();
 
       setResult(analyzed);
-    } catch (error) {
-      Alert.alert("Analysis Failed", "Could not analyze the product image.");
+    } catch (error: any) {
+      Alert.alert("Analysis Failed", error?.message || "Could not analyze the product image.");
     } finally {
       setAnalyzing(false);
       cameraBorder.setValue(0);
     }
   };
 
+  // Use CameraView ref to take a photo (no separate camera intent)
   const handleCapture = async () => {
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert("Permission Denied", "Camera permission is required.");
+    if (!cameraRef.current) {
+      Alert.alert("Error", "Camera not ready. Please try again.");
       return;
     }
 
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ["images"],
-      quality: 0.8,
-    });
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.6,
+        skipProcessing: true,
+      });
 
-    if (!result.canceled && result.assets[0]) {
-      await processImage(result.assets[0].uri);
+      if (photo?.uri) {
+        await processImage(photo.uri);
+      }
+    } catch (error: any) {
+      console.error("Camera capture failed:", error);
+      Alert.alert("Camera Error", error?.message || "Could not take photo. Please try again.");
     }
   };
 
+  // Gallery still uses ImagePicker (no camera intent)
   const handleGalleryPick = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      quality: 0.8,
-    });
+    try {
+      const pickResult = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.6,
+        allowsEditing: false,
+        exif: false,
+      });
 
-    if (!result.canceled && result.assets[0]) {
-      await processImage(result.assets[0].uri);
+      if (!pickResult.canceled && pickResult.assets?.[0]) {
+        await processImage(pickResult.assets[0].uri);
+      }
+    } catch (error: any) {
+      console.error("Gallery pick failed:", error);
+      Alert.alert("Gallery Error", error?.message || "Could not open gallery.");
     }
   };
 
   const handleUpsert = async () => {
     if (!result) return;
 
-    // Upload the captured image to storage
     let imageUrl: string | null = null;
     if (capturedImage) {
       const { url, error: uploadError } = await uploadInventoryImage(capturedImage);
@@ -179,6 +189,7 @@ export default function ManagerCameraScan() {
       setResult(null);
       setCapturedImage(null);
       setQuantity(1);
+      setShowCamera(true);
       resultSlide.setValue(30);
       resultOpacity.setValue(0);
     } else {
@@ -186,10 +197,46 @@ export default function ManagerCameraScan() {
     }
   };
 
+  const handleScanAgain = () => {
+    setResult(null);
+    setCapturedImage(null);
+    setQuantity(1);
+    setShowCamera(true);
+    resultSlide.setValue(30);
+    resultOpacity.setValue(0);
+  };
+
   const borderColor = cameraBorder.interpolate({
     inputRange: [0, 1],
     outputRange: ["rgba(14,165,233,0.2)", "rgba(14,165,233,0.8)"],
   });
+
+  // Permission not yet determined
+  if (!permission) {
+    return (
+      <View style={{ flex: 1, backgroundColor: "#0c0c14", alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator size="large" color="#0ea5e9" />
+        <Text className="text-gray-500 mt-3">Requesting camera permission...</Text>
+      </View>
+    );
+  }
+
+  // Permission denied
+  if (!permission.granted) {
+    return (
+      <View style={{ flex: 1, backgroundColor: "#0c0c14", alignItems: "center", justifyContent: "center", paddingHorizontal: 32 }}>
+        <FloatingOrbs />
+        <Ionicons name="camera-outline" size={64} color="#374151" />
+        <Text className="text-white text-xl font-bold mt-4">Camera Permission Required</Text>
+        <Text className="text-gray-400 mt-2 text-center">
+          Allow camera access to scan products with AI
+        </Text>
+        <View className="mt-6">
+          <GlowButton title="Grant Permission" icon="camera" onPress={requestPermission} />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <ScrollView
@@ -212,7 +259,7 @@ export default function ManagerCameraScan() {
         />
       </View>
 
-      {/* Camera Preview */}
+      {/* Camera / Captured Image */}
       <View className="mx-4 mt-4">
         <Animated.View
           style={{
@@ -223,95 +270,88 @@ export default function ManagerCameraScan() {
             height: 300,
           }}
         >
-          {capturedImage ? (
+          {showCamera && !capturedImage ? (
+            <View style={{ flex: 1 }}>
+              <CameraView
+                ref={cameraRef}
+                style={{ width: "100%", height: "100%" }}
+                facing="back"
+              />
+              {/* Overlays (must be siblings, not children of CameraView) */}
+              {[
+                { top: 12, left: 12 },
+                { top: 12, right: 12 },
+                { bottom: 12, left: 12 },
+                { bottom: 12, right: 12 },
+              ].map((pos, i) => (
+                <View
+                  key={i}
+                  style={[
+                    {
+                      position: "absolute",
+                      width: 24,
+                      height: 24,
+                      borderColor: analyzing ? "#0ea5e9" : "#4b5563",
+                      borderLeftWidth: i % 2 === 0 ? 3 : 0,
+                      borderRightWidth: i % 2 === 1 ? 3 : 0,
+                      borderTopWidth: i < 2 ? 3 : 0,
+                      borderBottomWidth: i >= 2 ? 3 : 0,
+                      borderRadius: 2,
+                    },
+                    pos as any,
+                  ]}
+                />
+              ))}
+              {analyzing && (
+                <Animated.View
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    height: 3,
+                    backgroundColor: "#0ea5e9",
+                    transform: [{ translateY: scanLineY }],
+                    shadowColor: "#0ea5e9",
+                    shadowOffset: { width: 0, height: 0 },
+                    shadowOpacity: 0.8,
+                    shadowRadius: 10,
+                  }}
+                />
+              )}
+            </View>
+          ) : capturedImage ? (
             <Image
               source={{ uri: capturedImage }}
-              className="w-full h-full"
+              style={{ width: "100%", height: "100%" }}
               resizeMode="cover"
             />
-          ) : (
-            <LinearGradient
-              colors={["#11111b", "#1e1e2e"]}
-              style={{
-                flex: 1,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Ionicons name="camera" size={56} color="#374151" />
-              <Text className="text-gray-600 mt-3 text-base">
-                Tap to capture product
-              </Text>
-            </LinearGradient>
-          )}
-
-          {/* Scanning line overlay */}
-          {analyzing && (
-            <Animated.View
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                height: 3,
-                backgroundColor: "#0ea5e9",
-                transform: [{ translateY: scanLineY }],
-                shadowColor: "#0ea5e9",
-                shadowOffset: { width: 0, height: 0 },
-                shadowOpacity: 0.8,
-                shadowRadius: 10,
-              }}
-            />
-          )}
-
-          {/* Corner brackets */}
-          {[
-            { top: 12, left: 12 },
-            { top: 12, right: 12 },
-            { bottom: 12, left: 12 },
-            { bottom: 12, right: 12 },
-          ].map((pos, i) => (
-            <View
-              key={i}
-              style={[
-                {
-                  position: "absolute",
-                  width: 24,
-                  height: 24,
-                  borderColor: analyzing ? "#0ea5e9" : "#4b5563",
-                  borderLeftWidth: i % 2 === 0 ? 3 : 0,
-                  borderRightWidth: i % 2 === 1 ? 3 : 0,
-                  borderTopWidth: i < 2 ? 3 : 0,
-                  borderBottomWidth: i >= 2 ? 3 : 0,
-                  borderRadius: 2,
-                },
-                pos as any,
-              ]}
-            />
-          ))}
+          ) : null}
         </Animated.View>
       </View>
 
       {/* Capture Buttons */}
-      <View className="flex-row mx-4 mt-4 space-x-3">
-        <View style={{ flex: 1 }}>
-          <GlowButton
-            title="Take Photo"
-            icon="camera"
-            onPress={handleCapture}
-            disabled={analyzing}
-            variant="primary"
-          />
+      {!capturedImage && (
+        <View className="flex-row mx-4 mt-4 space-x-3">
+          <View style={{ flex: 1 }}>
+            <GlowButton
+              title="Take Photo"
+              icon="camera"
+              onPress={handleCapture}
+              disabled={analyzing}
+              variant="primary"
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <GlowButton
+              title="Gallery"
+              icon="images"
+              onPress={handleGalleryPick}
+              disabled={analyzing}
+              variant="ghost"
+            />
+          </View>
         </View>
-        <View style={{ flex: 1 }}>
-          <GlowButton
-            title="Gallery"
-            icon="images"
-            onPress={handleGalleryPick}
-            disabled={analyzing}
-            variant="ghost"
-          />
-        </View>
-      </View>
+      )}
 
       {/* Analyzing indicator */}
       {analyzing && (
@@ -334,7 +374,6 @@ export default function ManagerCameraScan() {
           }}
         >
           <GlassCard className="mx-4 mt-4 p-5" glowColor="#22c55e">
-            {/* Success header */}
             <View className="flex-row items-center mb-4">
               <LinearGradient
                 colors={["#22c55e", "#16a34a"]}
@@ -353,15 +392,10 @@ export default function ManagerCameraScan() {
               </Text>
             </View>
 
-            {/* Quantity Picker */}
             <View className="mt-4 mb-2">
-              <QuantityPicker
-                quantity={quantity}
-                onChange={setQuantity}
-              />
+              <QuantityPicker quantity={quantity} onChange={setQuantity} />
             </View>
 
-            {/* Product info */}
             <View className="space-y-3">
               {[
                 { label: "Name", value: result.itemName },
@@ -390,16 +424,7 @@ export default function ManagerCameraScan() {
               />
             </View>
 
-            <TouchableOpacity
-              onPress={() => {
-                setResult(null);
-                setCapturedImage(null);
-                setQuantity(1);
-                resultSlide.setValue(30);
-                resultOpacity.setValue(0);
-              }}
-              className="py-3 items-center mt-2"
-            >
+            <TouchableOpacity onPress={handleScanAgain} className="py-3 items-center mt-2">
               <Text className="text-gray-500 font-medium">Scan Another</Text>
             </TouchableOpacity>
           </GlassCard>

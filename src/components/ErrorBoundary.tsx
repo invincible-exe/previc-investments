@@ -80,7 +80,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             An unexpected error occurred. You can try again or go back.
           </Text>
 
-          {__DEV__ && this.state.error && (
+          {this.state.error && (
             <Text
               style={{
                 color: "#6b7280",
@@ -90,9 +90,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
                 marginBottom: 20,
                 paddingHorizontal: 12,
               }}
-              numberOfLines={4}
+              numberOfLines={10}
             >
               {this.state.error.message}
+              {"\n\n"}
+              {this.state.error.stack?.substring(0, 300)}
             </Text>
           )}
 

@@ -50,6 +50,7 @@
       [
         "expo-image-picker",
         {
+          "cameraPermission": "Allow PreviC Investments to access your camera for scanning products.",
           "photosPermission": "Allow PreviC Investments to access photos to select proof images."
         }
       ],

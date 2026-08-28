@@ -115,22 +115,30 @@ export async function registerForPushNotifications(): Promise<string | null> {
       });
     }
 
-    // Get push token
-    const tokenData = await Notifications.getExpoPushTokenAsync();
-    const pushToken = tokenData.data;
+    // Get push token (may fail if Firebase is not configured)
+    let pushToken: string | null = null;
+    try {
+      const tokenData = await Notifications.getExpoPushTokenAsync();
+      pushToken = tokenData.data;
+    } catch (tokenError: any) {
+      console.warn("Push token registration skipped:", tokenError?.message || tokenError);
+      // Push notifications won't work, but local notifications still will
+      return null;
+    }
 
     // Store token locally
-    await AsyncStorage.setItem(PUSH_TOKEN_KEY, pushToken);
+    if (pushToken) {
+      await AsyncStorage.setItem(PUSH_TOKEN_KEY, pushToken);
 
-    // Register with Supabase (store token in a user_push_tokens table if needed)
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user) {
-      // Store token in user metadata for server-side push
-      await supabase.auth.updateUser({
-        data: { push_token: pushToken },
-      });
+      // Register with Supabase
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user) {
+        await supabase.auth.updateUser({
+          data: { push_token: pushToken },
+        });
+      }
     }
 
     return pushToken;
