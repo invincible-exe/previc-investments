@@ -1,0 +1,70 @@
+{
+  "expo": {
+    "name": "PreviC Investments",
+    "slug": "previc-investments",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "scheme": "previc-investments",
+    "splash": {
+      "backgroundColor": "#11111b"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.previc.investments",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Camera is needed to scan products and capture sale proofs.",
+        "NSPhotoLibraryUsageDescription": "Photo library is needed to select proof images.",
+        "NSFaceIDUsageDescription": "Allow PreviC Investments to use Face ID for quick and secure sign-in."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#11111b",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "com.previc.investments",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow PreviC Investments to access your camera for scanning products and capturing sale proofs."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow PreviC Investments to access photos to select proof images."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow PreviC Investments to use Face ID for quick and secure sign-in."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "32d32589-c006-4e3c-a751-538c0117be06"
+      }
+    },
+    "owner": "invinicible-exe"
+  }
+}
