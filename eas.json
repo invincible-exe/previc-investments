@@ -12,18 +12,24 @@
       },
       "env": {
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
+      },
+      "installCommand": "npm install --legacy-peer-deps",
+      "cache": {
+        "disabled": true
       }
     },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      }
+      },
+      "installCommand": "npm install --legacy-peer-deps"
     },
     "production": {
       "android": {
         "buildType": "app-bundle"
-      }
+      },
+      "installCommand": "npm install --legacy-peer-deps"
     }
   },
   "submit": {
