@@ -178,19 +178,33 @@ async function callGeminiVision(imageUri: string): Promise<AnalyzedProduct> {
 
   console.log("Gemini raw content:", content.substring(0, 300));
 
-  // Gemini may wrap thinking in <think> tags even with includeThoughts: false
-  const cleaned = content.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
-  const jsonStr = cleaned.replace(/```json?\n?/g, "").replace(/```/g, "").trim();
+  // Strip <think> blocks, markdown fences, and any non-JSON wrapper text
+  let jsonStr = content
+    .replace(/<think>[\s\S]*?<\/think>/g, "")
+    .replace(/```[\w]*\n?/g, "")    // remove ```json and ``` lines
+    .replace(/```/g, "")              // remove bare ```
+    .trim();
 
-  console.log("Gemini cleaned JSON:", jsonStr.substring(0, 300));
-
+  // If stripping fences didn't produce parseable JSON, try extracting the first { ... } block
   let result;
   try {
     result = JSON.parse(jsonStr);
   } catch {
-    console.error("Gemini parse failed. Raw content:", content.substring(0, 500));
-    throw new Error("Invalid response format from Gemini");
+    const match = jsonStr.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        result = JSON.parse(match[0]);
+      } catch {
+        console.error("Gemini parse failed. Raw content:", content.substring(0, 500));
+        throw new Error("Invalid response format from Gemini");
+      }
+    } else {
+      console.error("Gemini parse failed. Raw content:", content.substring(0, 500));
+      throw new Error("Invalid response format from Gemini");
+    }
   }
+
+  console.log("Gemini parsed result:", JSON.stringify(result).substring(0, 300));
 
   if (!validateAnalysisResponse(result)) {
     throw new Error("Invalid Gemini response data");
