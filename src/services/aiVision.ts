@@ -1,4 +1,5 @@
 import * as FileSystem from "expo-file-system/legacy";
+import * as ImageManipulator from "expo-image-manipulator";
 import { sanitizeInput } from "@/lib/supabase";
 import type { AnalyzedProduct } from "@/types/database";
 
@@ -48,17 +49,24 @@ function sanitizeAnalysisResult(data: any): AnalyzedProduct {
 }
 
 async function readImageAsBase64(imageUri: string): Promise<string> {
-  const fileInfo = await FileSystem.getInfoAsync(imageUri);
-  if (!fileInfo.exists) throw new Error("Image file not found");
+  // Resize and compress before encoding for much faster API calls
+  const manipulated = await ImageManipulator.manipulateAsync(
+    imageUri,
+    [{ resize: { width: 800 } }],
+    {
+      compress: 0.6,
+      format: ImageManipulator.SaveFormat.JPEG,
+      base64: true,
+    }
+  );
 
-  const maxSize = 5 * 1024 * 1024; // 5MB
-  if (fileInfo.size > maxSize) throw new Error("Image too large (max 5MB)");
-
-  const base64 = await FileSystem.readAsStringAsync(imageUri, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-
+  const base64 = manipulated.base64;
   if (!base64 || base64.length < 100) throw new Error("Invalid image data");
+
+  // Log size for debugging
+  const sizeKB = Math.round((base64.length * 3) / 4 / 1024);
+  console.log(`Image resized: ${sizeKB}KB (was full camera resolution)`);
+
   return base64;
 }
 

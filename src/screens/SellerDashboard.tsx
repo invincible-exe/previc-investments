@@ -19,6 +19,7 @@ import { useShops } from "@/hooks/useShops";
 import { useInventoryStore } from "@/stores/inventoryStore";
 import { AnimatedListItem } from "@/components/AnimatedListItem";
 import { GlowButton, GlassCard, StatCard, FloatingOrbs } from "@/components/UI";
+import { ImageViewer } from "@/components/ImageViewer";
 import type { InventoryItem } from "@/types/database";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
@@ -27,10 +28,12 @@ const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 function SellerInventoryItem({
   item,
   onSell,
+  onViewImage,
   index,
 }: {
   item: InventoryItem;
   onSell: (item: InventoryItem) => void;
+  onViewImage: (uri: string, name: string) => void;
   index: number;
 }) {
   return (
@@ -39,15 +42,20 @@ function SellerInventoryItem({
         <View className="flex-row items-center">
           {/* Item image or icon */}
           {item.image_url ? (
-            <Image
-              source={{ uri: item.image_url }}
-              style={{
-                width: 56,
-                height: 56,
-                borderRadius: 16,
-              }}
-              resizeMode="cover"
-            />
+            <TouchableOpacity
+              onPress={() => onViewImage(item.image_url!, item.item_name)}
+              activeOpacity={0.7}
+            >
+              <Image
+                source={{ uri: item.image_url }}
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                }}
+                resizeMode="cover"
+              />
+            </TouchableOpacity>
           ) : (
             <View
               className="w-14 h-14 rounded-2xl items-center justify-center"
@@ -128,6 +136,7 @@ export default function SellerDashboard({ shopId }: Props) {
   }>({ visible: false, item: null });
   const [proofImage, setProofImage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [viewerImage, setViewerImage] = useState<{ uri: string; name: string } | null>(null);
 
   // Modal animations
   const modalSlide = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
@@ -278,6 +287,7 @@ export default function SellerDashboard({ shopId }: Props) {
           <SellerInventoryItem
             item={item}
             onSell={openModal}
+            onViewImage={(uri, name) => setViewerImage({ uri, name })}
             index={index}
           />
         )}
@@ -434,6 +444,13 @@ export default function SellerDashboard({ shopId }: Props) {
           </Animated.View>
         </Animated.View>
       </Modal>
+
+      <ImageViewer
+        visible={!!viewerImage}
+        imageUri={viewerImage?.uri || null}
+        title={viewerImage?.name}
+        onClose={() => setViewerImage(null)}
+      />
     </View>
   );
 }

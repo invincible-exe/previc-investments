@@ -5,12 +5,14 @@ import {
   Image,
   FlatList,
   RefreshControl,
+  TouchableOpacity,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useInventoryStore } from "@/stores/inventoryStore";
 import { Ionicons } from "@expo/vector-icons";
 import { AnimatedListItem } from "@/components/AnimatedListItem";
 import { GlassCard, StatCard, FloatingOrbs } from "@/components/UI";
+import { ImageViewer } from "@/components/ImageViewer";
 import type { InventoryItem } from "@/types/database";
 
 interface Props {
@@ -22,9 +24,11 @@ interface Props {
 function AnimatedInventoryItem({
   item,
   index,
+  onViewImage,
 }: {
   item: InventoryItem;
   index: number;
+  onViewImage: (uri: string, name: string) => void;
 }) {
 
   const typeColors: Record<string, string> = {
@@ -41,15 +45,20 @@ function AnimatedInventoryItem({
       <GlassCard className="p-4 mx-4 mb-3">
         <View className="flex-row items-center">
           {item.image_url ? (
-            <Image
-              source={{ uri: item.image_url }}
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: 12,
-              }}
-              resizeMode="cover"
-            />
+            <TouchableOpacity
+              onPress={() => onViewImage(item.image_url!, item.item_name)}
+              activeOpacity={0.7}
+            >
+              <Image
+                source={{ uri: item.image_url }}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 12,
+                }}
+                resizeMode="cover"
+              />
+            </TouchableOpacity>
           ) : (
             <View
               className="w-12 h-12 rounded-xl items-center justify-center"
@@ -116,6 +125,7 @@ function AnimatedInventoryItem({
 export default function ManagerInventory({ shopId, shopName }: Props) {
   const { items, loading, fetchInventory } = useInventoryStore();
   const [refreshing, setRefreshing] = useState(false);
+  const [viewerImage, setViewerImage] = useState<{ uri: string; name: string } | null>(null);
 
   useEffect(() => {
     fetchInventory(shopId);
@@ -130,8 +140,12 @@ export default function ManagerInventory({ shopId, shopName }: Props) {
   const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
   const lowStock = items.filter((i) => i.quantity <= 5).length;
 
+  const handleViewImage = (uri: string, name: string) => {
+    setViewerImage({ uri, name });
+  };
+
   const renderItem = ({ item, index }: { item: InventoryItem; index: number }) => (
-    <AnimatedInventoryItem item={item} index={index} />
+    <AnimatedInventoryItem item={item} index={index} onViewImage={handleViewImage} />
   );
 
   return (
@@ -185,6 +199,13 @@ export default function ManagerInventory({ shopId, shopName }: Props) {
             </Text>
           </View>
         }
+      />
+
+      <ImageViewer
+        visible={!!viewerImage}
+        imageUri={viewerImage?.uri || null}
+        title={viewerImage?.name}
+        onClose={() => setViewerImage(null)}
       />
     </View>
   );
