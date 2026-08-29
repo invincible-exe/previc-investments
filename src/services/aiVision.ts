@@ -149,7 +149,7 @@ async function callGeminiVision(imageUri: string): Promise<AnalyzedProduct> {
           },
         ],
         generationConfig: {
-          maxOutputTokens: 300,
+          maxOutputTokens: 1024,
           temperature: 0.1,
           thinkingConfig: {
             includeThoughts: false,
@@ -176,30 +176,34 @@ async function callGeminiVision(imageUri: string): Promise<AnalyzedProduct> {
     throw new Error("No content in Gemini response");
   }
 
-  console.log("Gemini raw content:", content.substring(0, 300));
+  console.log("Gemini raw content:", content.substring(0, 500));
 
-  // Strip <think> blocks, markdown fences, and any non-JSON wrapper text
-  let jsonStr = content
+  // Strip <think> blocks and markdown code fences
+  let cleaned = content
     .replace(/<think>[\s\S]*?<\/think>/g, "")
-    .replace(/```[\w]*\n?/g, "")    // remove ```json and ``` lines
+    .replace(/```[\w]*\n?/g, "")    // remove ```json\n or ```\n lines
     .replace(/```/g, "")              // remove bare ```
     .trim();
 
-  // If stripping fences didn't produce parseable JSON, try extracting the first { ... } block
+  console.log("Gemini cleaned:", cleaned.substring(0, 300));
+
+  // Try direct parse first
   let result;
   try {
-    result = JSON.parse(jsonStr);
+    result = JSON.parse(cleaned);
   } catch {
-    const match = jsonStr.match(/\{[\s\S]*\}/);
-    if (match) {
+    // Fallback: extract the first { ... } JSON object from the text
+    const braceStart = cleaned.indexOf("{");
+    const braceEnd = cleaned.lastIndexOf("}");
+    if (braceStart !== -1 && braceEnd > braceStart) {
       try {
-        result = JSON.parse(match[0]);
+        result = JSON.parse(cleaned.substring(braceStart, braceEnd + 1));
       } catch {
-        console.error("Gemini parse failed. Raw content:", content.substring(0, 500));
+        console.error("Gemini parse failed. Cleaned content:", cleaned.substring(0, 500));
         throw new Error("Invalid response format from Gemini");
       }
     } else {
-      console.error("Gemini parse failed. Raw content:", content.substring(0, 500));
+      console.error("Gemini parse failed. No JSON braces found. Raw:", content.substring(0, 500));
       throw new Error("Invalid response format from Gemini");
     }
   }
@@ -240,7 +244,7 @@ async function callDeepSeekVision(imageUri: string): Promise<AnalyzedProduct> {
           ],
         },
       ],
-      max_tokens: 300,
+      max_tokens: 1024,
       temperature: 0.1,
     }),
   });
@@ -299,7 +303,7 @@ async function callOpenAIVision(imageUri: string): Promise<AnalyzedProduct> {
           ],
         },
       ],
-      max_tokens: 300,
+      max_tokens: 1024,
       temperature: 0.1,
     }),
   });
