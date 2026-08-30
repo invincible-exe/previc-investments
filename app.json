@@ -8,6 +8,8 @@
     "userInterfaceStyle": "dark",
     "scheme": "previc-investments",
     "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
       "backgroundColor": "#11111b"
     },
     "ios": {
@@ -41,6 +43,8 @@
     },
     "plugins": [
       "expo-secure-store",
+      "expo-notifications",
+      "expo-file-system",
       [
         "expo-camera",
         {
@@ -59,7 +63,8 @@
         {
           "faceIDPermission": "Allow PreviC Investments to use Face ID for quick and secure sign-in."
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "extra": {
       "eas": {
