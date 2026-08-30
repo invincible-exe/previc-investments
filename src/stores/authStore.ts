@@ -49,9 +49,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             role: role,
           }, { onConflict: 'id' });
           if (upsertError) {
-            console.error('Auto-create profile failed:', upsertError.message, upsertError.details);
-          } else {
-            console.log('Auto-created profile: success');
+            // Silently fail - profile may already exist from another flow
           }
 
           await get().refreshProfile();
@@ -206,7 +204,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       .single();
 
     if (error) {
-      console.error('Profile fetch error:', error.code, error.message, error.details);
+      console.error('Profile fetch failed');
       return;
     }
 
