@@ -10,7 +10,6 @@ import {
   Modal,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
-import * as ImageManipulator from "expo-image-manipulator";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -305,7 +304,7 @@ export default function BarcodeScanner() {
       try {
         result = await ImagePicker.launchCameraAsync({
           mediaTypes: ["images"],
-          quality: 0.5,
+          quality: 0.3,
           allowsEditing: false,
           exif: false,
         });
@@ -322,17 +321,7 @@ export default function BarcodeScanner() {
         return;
       }
 
-      const rawUri = result.assets[0].uri;
-      try {
-        const compressed = await ImageManipulator.manipulateAsync(
-          rawUri,
-          [{ resize: { width: 1000 } }],
-          { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG }
-        );
-        setSellProofImage(compressed.uri);
-      } catch {
-        setSellProofImage(rawUri);
-      }
+      setSellProofImage(result.assets[0].uri);
     } catch (e: any) {
       console.warn("Capture sale proof failed:", e);
       Alert.alert("Error", e?.message || "Failed to capture proof. Please try again.");

@@ -13,7 +13,6 @@ import {
   TextInput,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
-import * as ImageManipulator from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuthStore } from "@/stores/authStore";
@@ -266,7 +265,7 @@ export default function SellerDashboard({ shopId }: Props) {
       try {
         result = await ImagePicker.launchCameraAsync({
           mediaTypes: ["images"],
-          quality: 0.5,
+          quality: 0.3,
           allowsEditing: false,
           exif: false,
         });
@@ -283,22 +282,7 @@ export default function SellerDashboard({ shopId }: Props) {
         return;
       }
 
-      const rawUri = result.assets[0].uri;
-
-      // Compress immediately to prevent native OOM crash
-      let imageUri: string;
-      try {
-        const compressed = await ImageManipulator.manipulateAsync(
-          rawUri,
-          [{ resize: { width: 1000 } }],
-          { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG }
-        );
-        imageUri = compressed.uri;
-      } catch {
-        // If compression fails, use raw (last resort)
-        imageUri = rawUri;
-      }
-
+      const imageUri = result.assets[0].uri;
       setProofImage(imageUri);
 
       // AI reads the M-Pesa amount from the screenshot
