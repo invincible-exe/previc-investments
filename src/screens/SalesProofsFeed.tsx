@@ -22,11 +22,13 @@ function ProofCard({
   item,
   onApprove,
   onReject,
+  onDelete,
   index,
 }: {
   item: SalesProof;
   onApprove: (id: string) => void;
   onReject: (id: string) => void;
+  onDelete: (id: string) => void;
   index: number;
 }) {
   const sellerName = (item.seller as any)?.full_name || (item as any).seller_name || "Unknown Seller";
@@ -136,7 +138,7 @@ function ProofCard({
           />
         </View>
 
-        {/* Action Buttons - only show for pending */}
+        {/* Action Buttons */}
         {item.status === "pending_review" && (
           <View className="flex-row p-4 space-x-3">
             <View style={{ flex: 1 }}>
@@ -155,6 +157,19 @@ function ProofCard({
                 variant="danger"
                 size="sm"
                 onPress={() => onReject(item.id)}
+              />
+            </View>
+          </View>
+        )}
+        {item.status === "rejected" && (
+          <View className="flex-row p-4">
+            <View style={{ flex: 1 }}>
+              <GlowButton
+                title="Delete"
+                icon="trash"
+                variant="danger"
+                size="sm"
+                onPress={() => onDelete(item.id)}
               />
             </View>
           </View>
@@ -232,6 +247,24 @@ export default function SalesProofsFeed() {
         text: "Reject",
         style: "destructive",
         onPress: () => updateProofStatus(id, "rejected"),
+      },
+    ]);
+  };
+
+  const handleDelete = async (id: string) => {
+    Alert.alert("Delete Proof", "Permanently delete this rejected proof?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          const { success, error } = await useInventoryStore.getState().deleteProof(id);
+          if (success) {
+            Alert.alert("✅ Deleted", "Proof has been deleted.");
+          } else {
+            Alert.alert("Error", error || "Failed to delete proof");
+          }
+        },
       },
     ]);
   };
@@ -331,6 +364,7 @@ export default function SalesProofsFeed() {
             item={item}
             onApprove={handleApprove}
             onReject={handleReject}
+            onDelete={handleDelete}
             index={index}
           />
         )}

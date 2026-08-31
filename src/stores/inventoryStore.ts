@@ -45,6 +45,7 @@ interface InventoryState {
     status: "approved" | "rejected"
   ) => Promise<void>;
   fetchSellerProofs: (sellerId: string) => Promise<void>;
+  deleteProof: (proofId: string) => Promise<{ success: boolean; error?: string }>;
   syncPendingActions: () => Promise<void>;
   updateItem: (
     itemId: string,
@@ -498,6 +499,39 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       }, 2000);
     } catch (error: any) {
       set({ error: error.message });
+    }
+  },
+
+  deleteProof: async (proofId: string) => {
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!proofId || !uuidRegex.test(proofId)) {
+      return { success: false, error: "Invalid proof ID" };
+    }
+
+    const online = await isOnline();
+    if (!online) {
+      await addToPendingSync({
+        type: "update_proof",
+        payload: { proofId, status: "deleted" },
+      });
+    }
+
+    try {
+      const { error } = await supabase
+        .from("sales_proof")
+        .delete()
+        .eq("id", proofId);
+
+      if (error) throw error;
+
+      set((state) => ({
+        proofs: state.proofs.filter((p) => p.id !== proofId),
+      }));
+
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message };
     }
   },
 
