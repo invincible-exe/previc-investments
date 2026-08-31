@@ -8,6 +8,7 @@ import ManagerCameraScan from "@/screens/ManagerCameraScan";
 import BarcodeScanner from "@/screens/BarcodeScanner";
 import SalesProofsFeed from "@/screens/SalesProofsFeed";
 import SettingsScreen from "@/screens/SettingsScreen";
+import UserManagementScreen from "@/screens/UserManagementScreen";
 import { useShops } from "@/hooks/useShops";
 
 const Tab = createBottomTabNavigator();
@@ -125,6 +126,21 @@ export default function ManagerTabs() {
           tabBarIcon: ({ color, size, focused }) => (
             <Ionicons
               name={focused ? "receipt" : "receipt-outline"}
+              size={size}
+              color={color}
+            />
+          ),
+        }}
+      />
+
+      <Tab.Screen
+        name="Team"
+        component={UserManagementScreen}
+        options={{
+          title: "Team",
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? "people" : "people-outline"}
               size={size}
               color={color}
             />

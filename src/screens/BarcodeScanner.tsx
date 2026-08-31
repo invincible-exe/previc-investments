@@ -7,7 +7,9 @@ import {
   Animated,
   Easing,
   Image,
+  Modal,
 } from "react-native";
+import * as ImagePicker from "expo-image-picker";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -53,7 +55,12 @@ export default function BarcodeScanner() {
   const [selectedShop, setSelectedShop] = useState("");
   const { shops } = useShops();
   const { profile } = useAuthStore();
-  const { upsertItem } = useInventoryStore();
+  const { upsertItem, deductItem } = useInventoryStore();
+
+  // Quick sell state for sellers
+  const [sellModalVisible, setSellModalVisible] = useState(false);
+  const [sellProofImage, setSellProofImage] = useState<string | null>(null);
+  const [sellSubmitting, setSellSubmitting] = useState(false);
 
   // Animations
   const scanLineAnim = useRef(new Animated.Value(0)).current;
@@ -249,8 +256,55 @@ export default function BarcodeScanner() {
     setExternalResult(null);
     setScanState("idle");
     setQuantity(1);
+    setSellModalVisible(false);
+    setSellProofImage(null);
     resultSlide.setValue(30);
     resultOpacity.setValue(0);
+  };
+
+  // Quick sell for sellers
+  const handleQuickSell = async () => {
+    if (!matchedItem || !sellProofImage) return;
+
+    setSellSubmitting(true);
+    try {
+      const { success, error } = await deductItem(
+        matchedItem.id,
+        sellProofImage,
+        matchedItem.price || 0
+      );
+
+      if (success) {
+        setSellModalVisible(false);
+        setSellProofImage(null);
+        Alert.alert(
+          "✅ Sale Recorded",
+          `${matchedItem.item_name} deducted. Pending manager review.`,
+          [{ text: "OK" }, { text: "Scan Again", onPress: resetScanner }]
+        );
+      } else {
+        Alert.alert("Error", error || "Failed to record sale");
+      }
+    } catch (e) {
+      Alert.alert("Error", "Something went wrong");
+    } finally {
+      setSellSubmitting(false);
+    }
+  };
+
+  const handleCaptureSaleProof = async () => {
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== "granted") {
+      Alert.alert("Permission Denied", "Camera permission is required.");
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ["images"],
+      quality: 0.7,
+    });
+    if (!result.canceled && result.assets[0]) {
+      setSellProofImage(result.assets[0].uri);
+    }
   };
 
   if (hasPermission === null || !permission) {
@@ -509,6 +563,17 @@ export default function BarcodeScanner() {
                       {matchedItem.quantity}
                     </Text>
                   </View>
+                  {matchedItem.price != null && matchedItem.price > 0 && (
+                    <View className="flex-row justify-between py-2 border-b border-white/5">
+                      <Text className="text-gray-500">Price</Text>
+                      <View className="flex-row items-center">
+                        <Ionicons name="pricetag" size={14} color="#f59e0b" />
+                        <Text className="text-amber-400 font-bold ml-1">
+                          KES {matchedItem.price.toLocaleString()}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
                   <View className="flex-row justify-between py-2">
                     <Text className="text-gray-500">Tags</Text>
                     <Text className="text-white font-medium">
@@ -517,6 +582,19 @@ export default function BarcodeScanner() {
                   </View>
                 </View>
               </GlassCard>
+
+              {/* Quick Sell button for sellers and managers */}
+              {(profile?.role === "seller" || profile?.role === "manager") && matchedItem.quantity > 0 && (
+                <View className="mt-3">
+                  <GlowButton
+                    title="Quick Sell - Capture Proof"
+                    icon="camera"
+                    variant="danger"
+                    size="lg"
+                    onPress={() => setSellModalVisible(true)}
+                  />
+                </View>
+              )}
             </Animated.View>
           )}
 
@@ -672,6 +750,74 @@ export default function BarcodeScanner() {
           </View>
         </View>
       )}
+
+      {/* Quick Sell Modal for Sellers */}
+      <Modal
+        visible={sellModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSellModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" }}>
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setSellModalVisible(false)} />
+          <View style={{ backgroundColor: "#181825", borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, paddingBottom: 40 }}>
+            <View className="items-center mb-4">
+              <View className="w-10 h-1 rounded-full" style={{ backgroundColor: "#374151" }} />
+            </View>
+            <Text className="text-white text-xl font-bold">Quick Sell</Text>
+            <Text className="text-gray-500 text-sm mt-1">{matchedItem?.item_name}</Text>
+
+            {matchedItem?.price != null && matchedItem.price > 0 && (
+              <View className="flex-row items-center mt-2">
+                <Ionicons name="pricetag" size={16} color="#f59e0b" />
+                <Text className="text-amber-400 text-lg font-bold ml-2">KES {matchedItem.price.toLocaleString()}</Text>
+              </View>
+            )}
+
+            {/* Proof Capture */}
+            <TouchableOpacity
+              onPress={handleCaptureSaleProof}
+              activeOpacity={0.8}
+              style={{
+                height: 180,
+                borderRadius: 16,
+                marginTop: 16,
+                overflow: "hidden",
+                borderWidth: 2,
+                borderColor: sellProofImage ? "#22c55e" : "#1e1e2e",
+                borderStyle: sellProofImage ? "solid" : "dashed",
+              }}
+            >
+              {sellProofImage ? (
+                <View style={{ flex: 1 }}>
+                  <Image source={{ uri: sellProofImage }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
+                  <View style={{ position: "absolute", top: 10, right: 10, backgroundColor: "rgba(34,197,94,0.9)", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
+                    <Text className="text-white text-xs font-bold">✓ Captured</Text>
+                  </View>
+                </View>
+              ) : (
+                <LinearGradient colors={["#11111b", "#1e1e2e"]} style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="camera" size={32} color="#4b5563" />
+                  <Text className="text-gray-500 text-sm mt-2">Tap to capture receipt</Text>
+                </LinearGradient>
+              )}
+            </TouchableOpacity>
+
+            <View className="mt-5 space-y-3">
+              <GlowButton
+                title={sellSubmitting ? "Uploading..." : "Confirm Sale (-1)"}
+                icon="checkmark-circle"
+                variant={sellProofImage ? "danger" : "ghost"}
+                loading={sellSubmitting}
+                disabled={!sellProofImage || sellSubmitting}
+                size="lg"
+                onPress={handleQuickSell}
+              />
+              <GlowButton title="Cancel" variant="ghost" size="md" onPress={() => setSellModalVisible(false)} />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

@@ -117,6 +117,7 @@ CREATE TABLE inventory (
     CHECK (type IN ('electronics', 'clothing', 'grocery', 'accessories', 'general')),
   quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0 AND quantity <= 999999),
   tags JSONB DEFAULT '[]'::jsonb,
+  price NUMERIC(12,2) DEFAULT 0 CHECK (price >= 0),
   image_url TEXT,
   created_by UUID REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ DEFAULT now(),
@@ -134,6 +135,7 @@ CREATE TABLE sales_proof (
   proof_url TEXT NOT NULL CHECK (proof_url ~ '^https?://'),
   status TEXT NOT NULL DEFAULT 'pending_review'
     CHECK (status IN ('pending_review', 'approved', 'rejected')),
+  sale_price NUMERIC(12,2) DEFAULT 0 CHECK (sale_price >= 0),
   notes TEXT CHECK (notes IS NULL OR length(notes) <= 500),
   reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
   reviewed_at TIMESTAMPTZ,
@@ -236,7 +238,8 @@ CREATE OR REPLACE FUNCTION upsert_inventory(
   p_type TEXT,
   p_tags JSONB DEFAULT '[]'::jsonb,
   p_quantity INTEGER DEFAULT 1,
-  p_image_url TEXT DEFAULT NULL
+  p_image_url TEXT DEFAULT NULL,
+  p_price NUMERIC DEFAULT 0
 ) RETURNS inventory AS $$
 DECLARE
   result inventory;
@@ -285,12 +288,13 @@ BEGIN
     RAISE EXCEPTION 'Quantity must be between 1 and 999999';
   END IF;
 
-  INSERT INTO inventory (shop_id, item_name, type, tags, quantity, image_url, created_by)
-  VALUES (p_shop_id, p_item_name, p_type, p_tags, p_quantity, p_image_url, v_user_id)
+  INSERT INTO inventory (shop_id, item_name, type, tags, quantity, image_url, price, created_by)
+  VALUES (p_shop_id, p_item_name, p_type, p_tags, p_quantity, p_image_url, p_price, v_user_id)
   ON CONFLICT (shop_id, item_name)
   DO UPDATE SET
     quantity = inventory.quantity + p_quantity,
     image_url = COALESCE(p_image_url, inventory.image_url),
+    price = COALESCE(p_price, inventory.price),
     updated_at = now()
   RETURNING * INTO result;
 
@@ -308,7 +312,8 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 CREATE OR REPLACE FUNCTION deduct_inventory(
   p_inventory_id UUID,
   p_seller_id UUID,
-  p_proof_url TEXT
+  p_proof_url TEXT,
+  p_sale_price NUMERIC DEFAULT 0
 ) RETURNS TABLE(inventory_row inventory, proof_row sales_proof) AS $$
 DECLARE
   v_current_qty INTEGER;
@@ -325,9 +330,17 @@ BEGIN
     RAISE EXCEPTION 'Can only deduct for your own sales';
   END IF;
 
-  SELECT role INTO v_user_role FROM users WHERE id = v_user_id;
-  IF v_user_role != 'seller' THEN
-    RAISE EXCEPTION 'Only sellers can record sales';
+  SELECT role, shop_id INTO v_user_role, v_seller_shop
+  FROM users WHERE id = v_user_id;
+
+  -- Allow both sellers and managers to record sales
+  IF v_user_role NOT IN ('seller', 'manager') THEN
+    RAISE EXCEPTION 'Only sellers and managers can record sales';
+  END IF;
+
+  -- Sellers must be assigned to a shop; managers can sell from any shop
+  IF v_user_role = 'seller' AND v_seller_shop IS NULL THEN
+    RAISE EXCEPTION 'Seller must be assigned to a shop';
   END IF;
 
   SELECT shop_id INTO v_seller_shop FROM users WHERE id = p_seller_id;
@@ -352,8 +365,8 @@ BEGIN
   WHERE id = p_inventory_id
   RETURNING * INTO inventory_row;
 
-  INSERT INTO sales_proof (inventory_id, seller_id, proof_url, status)
-  VALUES (p_inventory_id, p_seller_id, p_proof_url, 'pending_review')
+  INSERT INTO sales_proof (inventory_id, seller_id, proof_url, status, sale_price)
+  VALUES (p_inventory_id, p_seller_id, p_proof_url, 'pending_review', p_sale_price)
   RETURNING * INTO proof_row;
 
   INSERT INTO audit_log (user_id, action, table_name, record_id, new_values)
@@ -425,6 +438,32 @@ END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- ============================================================
+-- USER MANAGEMENT FUNCTION
+-- ============================================================
+CREATE OR REPLACE FUNCTION delete_user_by_id(p_user_id UUID)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_caller_role TEXT;
+BEGIN
+  SELECT role INTO v_caller_role
+  FROM public.users WHERE id = auth.uid();
+
+  IF v_caller_role IS NOT DISTINCT FROM 'manager' THEN
+    RAISE EXCEPTION 'Only managers can delete users';
+  END IF;
+
+  IF p_user_id = auth.uid() THEN
+    RAISE EXCEPTION 'Cannot delete your own account';
+  END IF;
+
+  DELETE FROM auth.users WHERE id = p_user_id;
+END;
+$$;
+
+-- ============================================================
 -- ROW-LEVEL SECURITY
 -- ============================================================
 
@@ -445,6 +484,8 @@ CREATE POLICY "users_select_manager" ON users FOR SELECT
   USING (get_my_role() = 'manager');
 CREATE POLICY "users_insert" ON users FOR INSERT WITH CHECK (id = auth.uid());
 CREATE POLICY "users_update_own" ON users FOR UPDATE USING (id = auth.uid());
+CREATE POLICY "users_manager_delete" ON users FOR DELETE
+  USING (get_my_role() = 'manager');
 
 CREATE POLICY "inventory_manager_all" ON inventory FOR ALL
   USING (EXISTS (SELECT 1 FROM users WHERE users.id = auth.uid() AND users.role = 'manager'));
@@ -550,6 +591,12 @@ ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, location = EXCLUDED.locatio
 -- ============================================================
 -- DOCUMENTATION
 -- ============================================================
+
+-- ============================================================
+-- GRANT PERMISSIONS
+-- ============================================================
+GRANT EXECUTE ON FUNCTION delete_user_by_id(UUID) TO authenticated;
+GRANT EXECUTE ON FUNCTION deduct_inventory(UUID, UUID, TEXT, NUMERIC) TO authenticated;
 
 COMMENT ON TABLE audit_log IS 'Tracks all data modifications for security and compliance';
 COMMENT ON TABLE rate_limits IS 'Prevents abuse through rate limiting';
