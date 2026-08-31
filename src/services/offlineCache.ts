@@ -24,7 +24,7 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 // ============================================================
 export interface PendingSyncAction {
   id: string;
-  type: "upsert_item" | "deduct_item" | "update_proof";
+  type: "upsert_item" | "deduct_item" | "update_proof" | "update_item" | "delete_item";
   payload: any;
   timestamp: number;
   retries: number;
@@ -35,7 +35,13 @@ export interface PendingSyncAction {
 // ============================================================
 export async function isOnline(): Promise<boolean> {
   const state = await NetInfo.fetch();
-  return state.isConnected === true && state.isInternetReachable !== false;
+  // On mobile data, isInternetReachable is often null on Android because
+  // the reachability probe fails on cellular. Only treat an explicit
+  // "not reachable" as offline — null means "unknown", which we treat
+  // as online so the app still attempts API calls.
+  if (!state.isConnected) return false;
+  if (state.isInternetReachable === false) return false;
+  return true;
 }
 
 export function onNetworkChange(callback: (isConnected: boolean) => void): () => void {

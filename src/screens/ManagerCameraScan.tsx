@@ -9,6 +9,7 @@ import {
   ScrollView,
   Animated,
   Easing,
+  TextInput,
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
@@ -34,8 +35,10 @@ export default function ManagerCameraScan() {
   const [result, setResult] = useState<AnalyzedProduct | null>(null);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
+  const [price, setPrice] = useState("");
   const [showCamera, setShowCamera] = useState(true);
   const cameraRef = useRef<any>(null);
+  const scanAbortRef = useRef<AbortController | null>(null);
   const { upsertItem } = useInventoryStore();
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -70,6 +73,11 @@ export default function ManagerCameraScan() {
   });
 
   const processImage = async (uri: string) => {
+    // Cancel any previous scan still in flight
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+
     setCapturedImage(uri);
     setShowCamera(false);
     setAnalyzing(true);
@@ -93,7 +101,10 @@ export default function ManagerCameraScan() {
     ).start();
 
     try {
-      const analyzed = await analyzeProductImage(uri);
+      const analyzed = await analyzeProductImage(uri, controller.signal);
+
+      // Don’t animate results if the scan was cancelled while waiting
+      if (controller.signal.aborted) return;
 
       Animated.parallel([
         Animated.spring(resultSlide, {
@@ -111,11 +122,21 @@ export default function ManagerCameraScan() {
 
       setResult(analyzed);
     } catch (error: any) {
+      // Swallow abort errors silently (user hit Cancel)
+      if (error?.name === "AbortError") return;
       Alert.alert("Analysis Failed", error?.message || "Could not analyze the product image.");
     } finally {
-      setAnalyzing(false);
-      cameraBorder.setValue(0);
+      if (!controller.signal.aborted) {
+        setAnalyzing(false);
+        cameraBorder.setValue(0);
+      }
     }
+  };
+
+  const cancelScan = () => {
+    scanAbortRef.current?.abort();
+    setAnalyzing(false);
+    cameraBorder.setValue(0);
   };
 
   // Use CameraView ref to take a photo (no separate camera intent)
@@ -172,13 +193,20 @@ export default function ManagerCameraScan() {
       }
     }
 
+    // Combine labels and detected barcodes into tags
+    const tags = [
+      ...result.labels,
+      ...(result.barcodes || []).map((b) => `barcode:${b}`),
+    ];
+
     const { success, error } = await upsertItem(
       selectedShop,
       result.itemName,
       result.type,
-      result.labels,
+      tags,
       quantity,
-      imageUrl
+      imageUrl,
+      price ? parseFloat(price) : undefined
     );
 
     if (success) {
@@ -189,6 +217,7 @@ export default function ManagerCameraScan() {
       setResult(null);
       setCapturedImage(null);
       setQuantity(1);
+      setPrice("");
       setShowCamera(true);
       resultSlide.setValue(30);
       resultOpacity.setValue(0);
@@ -201,6 +230,7 @@ export default function ManagerCameraScan() {
     setResult(null);
     setCapturedImage(null);
     setQuantity(1);
+    setPrice("");
     setShowCamera(true);
     resultSlide.setValue(30);
     resultOpacity.setValue(0);
@@ -356,11 +386,20 @@ export default function ManagerCameraScan() {
       {/* Analyzing indicator */}
       {analyzing && (
         <GlassCard className="mx-4 mt-4 p-4" glowColor="#0ea5e9">
-          <View className="flex-row items-center">
-            <ActivityIndicator color="#0ea5e9" />
-            <Text className="text-gray-400 ml-3 font-medium">
-              Analyzing product with AI Vision...
-            </Text>
+          <View className="flex-row items-center justify-between">
+            <View className="flex-row items-center flex-1">
+              <ActivityIndicator color="#0ea5e9" />
+              <Text className="text-gray-400 ml-3 font-medium">
+                Analyzing product with AI Vision...
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={cancelScan}
+              className="ml-3 px-3 py-1.5 rounded-lg"
+              style={{ backgroundColor: "rgba(239,68,68,0.15)" }}
+            >
+              <Text className="text-red-400 font-semibold text-xs">Cancel</Text>
+            </TouchableOpacity>
           </View>
         </GlassCard>
       )}
@@ -396,11 +435,30 @@ export default function ManagerCameraScan() {
               <QuantityPicker quantity={quantity} onChange={setQuantity} />
             </View>
 
+            {/* Price Input */}
+            <View className="mb-4">
+              <Text className="text-gray-500 text-xs font-medium mb-2">PRICE (KES)</Text>
+              <View className="flex-row items-center bg-dark-200 rounded-xl px-4 py-3">
+                <Ionicons name="pricetag" size={18} color="#f59e0b" />
+                <TextInput
+                  className="flex-1 text-white text-base ml-3"
+                  placeholder="Enter price"
+                  placeholderTextColor="#4b5563"
+                  keyboardType="numeric"
+                  value={price}
+                  onChangeText={setPrice}
+                />
+              </View>
+            </View>
+
             <View className="space-y-3">
               {[
                 { label: "Name", value: result.itemName },
                 { label: "Type", value: result.type },
                 { label: "Labels", value: result.labels.join(", ") },
+                ...(result.barcodes && result.barcodes.length > 0
+                  ? [{ label: "Barcodes", value: result.barcodes.join(", ") }]
+                  : []),
               ].map(({ label, value }) => (
                 <View
                   key={label}

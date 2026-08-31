@@ -1,5 +1,6 @@
 import { supabase, sanitizeInput } from "@/lib/supabase";
 import * as FileSystem from "expo-file-system/legacy";
+import * as ImageManipulator from "expo-image-manipulator";
 
 const BUCKET_NAME = "sale-proofs";
 const INVENTORY_BUCKET = "inventory-images";
@@ -94,6 +95,22 @@ export async function ensureBucketExists(): Promise<void> {
 }
 
 /**
+ * Compress and resize an image for upload.
+ * This prevents OOM crashes from converting large camera photos to base64.
+ */
+async function compressImageForUpload(imageUri: string): Promise<string> {
+  const manipulated = await ImageManipulator.manipulateAsync(
+    imageUri,
+    [{ resize: { width: 1200 } }],
+    {
+      compress: 0.7,
+      format: ImageManipulator.SaveFormat.JPEG,
+    }
+  );
+  return manipulated.uri;
+}
+
+/**
  * Upload a proof image to Supabase Storage.
  * Returns the public URL of the uploaded image.
  */
@@ -120,6 +137,9 @@ export async function uploadProofImage(
   }
 
   try {
+    // Compress image before upload to prevent OOM from large base64 strings
+    const compressedUri = await compressImageForUpload(imageUri);
+
     // Generate unique filename (sanitized)
     const timestamp = Date.now();
     const randomStr = Math.random().toString(36).substring(2, 8);
@@ -127,7 +147,7 @@ export async function uploadProofImage(
     const path = `proofs/${sellerId}/${filename}`;
 
     // Read file as base64
-    const base64 = await FileSystem.readAsStringAsync(imageUri, {
+    const base64 = await FileSystem.readAsStringAsync(compressedUri, {
       encoding: FileSystem.EncodingType.Base64,
     });
 
@@ -214,12 +234,15 @@ export async function uploadInventoryImage(
   }
 
   try {
+    // Compress image before upload to prevent OOM from large base64 strings
+    const compressedUri = await compressImageForUpload(imageUri);
+
     const timestamp = Date.now();
     const randomStr = Math.random().toString(36).substring(2, 8);
     const filename = sanitizeFilename(`inv_${timestamp}_${randomStr}.jpg`);
     const path = `items/${filename}`;
 
-    const base64 = await FileSystem.readAsStringAsync(imageUri, {
+    const base64 = await FileSystem.readAsStringAsync(compressedUri, {
       encoding: FileSystem.EncodingType.Base64,
     });
 

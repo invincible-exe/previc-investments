@@ -13,6 +13,43 @@ const OPENAI_API_KEY = process.env.EXPO_PUBLIC_OPENAI_API_KEY || "";
 const validTypes = ["electronics", "clothing", "grocery", "accessories", "general"];
 
 // ============================================================
+// Fetch with timeout — prevents AI calls from hanging the UI
+// ============================================================
+const AI_TIMEOUT_MS = 15_000; // 15 seconds per provider attempt
+
+/**
+ * Fetch with a per-request timeout.  If an external `signal` is provided
+ * (e.g. from a cancel button) it is respected — the caller can abort early
+ * without waiting for the timeout.
+ */
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = AI_TIMEOUT_MS,
+  externalSignal?: AbortSignal | null
+): Promise<Response> {
+  const controller = new AbortController();
+
+  // If the caller already aborted, bail immediately
+  if (externalSignal?.aborted) {
+    controller.abort();
+    throw new DOMException("Aborted", "AbortError");
+  }
+
+  // Wire the external signal to our controller so caller-initiated abort works
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener("abort", onExternalAbort);
+
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+// ============================================================
 // Validation helpers
 // ============================================================
 function validateImageUri(uri: string): boolean {
@@ -83,10 +120,10 @@ Rules:
 - If you cannot read the amount, return amount as 0
 - Return ONLY the JSON, no markdown, no explanation`;
 
-async function callGeminiForReceipt(imageUri: string): Promise<ReceiptAnalysis> {
+async function callGeminiForReceipt(imageUri: string, signal?: AbortSignal | null): Promise<ReceiptAnalysis> {
   const base64 = await readImageAsBase64(imageUri);
 
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
     {
       method: "POST",
@@ -113,7 +150,9 @@ async function callGeminiForReceipt(imageUri: string): Promise<ReceiptAnalysis> 
           temperature: 0.1,
         },
       }),
-    }
+    },
+    AI_TIMEOUT_MS,
+    signal
   );
 
   if (!response.ok) throw new Error("Gemini receipt analysis failed");
@@ -153,10 +192,10 @@ async function callGeminiForReceipt(imageUri: string): Promise<ReceiptAnalysis> 
   };
 }
 
-async function callDeepSeekForReceipt(imageUri: string): Promise<ReceiptAnalysis> {
+async function callDeepSeekForReceipt(imageUri: string, signal?: AbortSignal | null): Promise<ReceiptAnalysis> {
   const base64 = await readImageAsBase64(imageUri);
 
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
+  const response = await fetchWithTimeout("https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -180,7 +219,7 @@ async function callDeepSeekForReceipt(imageUri: string): Promise<ReceiptAnalysis
       max_tokens: 512,
       temperature: 0.1,
     }),
-  });
+  }, AI_TIMEOUT_MS, signal);
 
   if (!response.ok) throw new Error("DeepSeek receipt analysis failed");
 
@@ -202,39 +241,45 @@ async function callDeepSeekForReceipt(imageUri: string): Promise<ReceiptAnalysis
 }
 
 export async function analyzeReceiptImage(
-  imageUri: string
+  imageUri: string,
+  signal?: AbortSignal | null
 ): Promise<ReceiptAnalysis> {
   if (!validateImageUri(imageUri)) {
     throw new Error("Invalid image URI");
   }
 
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
   if (GEMINI_API_KEY) {
     try {
-      return await callGeminiForReceipt(imageUri);
+      return await callGeminiForReceipt(imageUri, signal);
     } catch (err: any) {
+      if (err?.name === "AbortError") throw err;
       console.warn("Gemini receipt analysis failed, trying fallback:", err.message);
     }
   }
 
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
   if (DEEPSEEK_API_KEY) {
     try {
-      return await callDeepSeekForReceipt(imageUri);
+      return await callDeepSeekForReceipt(imageUri, signal);
     } catch (err: any) {
-      console.warn("DeepSeek receipt analysis failed:", err.message);
+      if (err?.name === "AbortError") throw err;
+      console.warn("DeepSeek receipt analysis failed, trying fallback:", err.message);
     }
   }
 
   // No API key available — return zero amount so the user can enter manually
   return { amount: 0, recipient: "", transactionId: "", date: "", rawText: "" };
 }
-
 async function readImageAsBase64(imageUri: string): Promise<string> {
   // Resize and compress before encoding for much faster API calls
   const manipulated = await ImageManipulator.manipulateAsync(
     imageUri,
-    [{ resize: { width: 800 } }],
+    [{ resize: { width: 600 } }],
     {
-      compress: 0.6,
+      compress: 0.5,
       format: ImageManipulator.SaveFormat.JPEG,
       base64: true,
     }
@@ -273,35 +318,45 @@ Rules:
 // Main entry point — tries providers in order: Gemini > DeepSeek > OpenAI
 // ============================================================
 export async function analyzeProductImage(
-  imageUri: string
+  imageUri: string,
+  signal?: AbortSignal | null
 ): Promise<AnalyzedProduct> {
   if (!validateImageUri(imageUri)) {
     throw new Error("Invalid image URI");
   }
 
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
   // Try Gemini first (free tier)
   if (GEMINI_API_KEY) {
     try {
-      return await callGeminiVision(imageUri);
+      return await callGeminiVision(imageUri, signal);
     } catch (err: any) {
+      if (err?.name === "AbortError") throw err;
       console.warn("Gemini failed, trying fallback:", err.message);
     }
   }
 
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
   // Try DeepSeek (cheap, requires credits)
   if (DEEPSEEK_API_KEY) {
     try {
-      return await callDeepSeekVision(imageUri);
+      return await callDeepSeekVision(imageUri, signal);
     } catch (err: any) {
+      if (err?.name === "AbortError") throw err;
       console.warn("DeepSeek failed, trying fallback:", err.message);
     }
   }
 
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
   // Try OpenAI (expensive)
   if (OPENAI_API_KEY) {
     try {
-      return await callOpenAIVision(imageUri);
+      return await callOpenAIVision(imageUri, signal);
     } catch (err: any) {
+      if (err?.name === "AbortError") throw err;
       console.warn("OpenAI failed:", err.message);
     }
   }
@@ -314,10 +369,10 @@ export async function analyzeProductImage(
 // ============================================================
 // Google Gemini (free tier — gemini-2.0-flash)
 // ============================================================
-async function callGeminiVision(imageUri: string): Promise<AnalyzedProduct> {
+async function callGeminiVision(imageUri: string, signal?: AbortSignal | null): Promise<AnalyzedProduct> {
   const base64 = await readImageAsBase64(imageUri);
 
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
     {
       method: "POST",
@@ -347,7 +402,9 @@ async function callGeminiVision(imageUri: string): Promise<AnalyzedProduct> {
           },
         },
       }),
-    }
+    },
+    AI_TIMEOUT_MS,
+    signal
   );
 
   if (!response.ok) {
@@ -402,10 +459,10 @@ async function callGeminiVision(imageUri: string): Promise<AnalyzedProduct> {
 // ============================================================
 // DeepSeek V4 Flash Vision (requires credits)
 // ============================================================
-async function callDeepSeekVision(imageUri: string): Promise<AnalyzedProduct> {
+async function callDeepSeekVision(imageUri: string, signal?: AbortSignal | null): Promise<AnalyzedProduct> {
   const base64 = await readImageAsBase64(imageUri);
 
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
+  const response = await fetchWithTimeout("https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -429,7 +486,7 @@ async function callDeepSeekVision(imageUri: string): Promise<AnalyzedProduct> {
       max_tokens: 1024,
       temperature: 0.1,
     }),
-  });
+  }, AI_TIMEOUT_MS, signal);
 
   if (!response.ok) {
     const err = await response.text();
@@ -461,10 +518,10 @@ async function callDeepSeekVision(imageUri: string): Promise<AnalyzedProduct> {
 // ============================================================
 // OpenAI GPT-4o (most expensive)
 // ============================================================
-async function callOpenAIVision(imageUri: string): Promise<AnalyzedProduct> {
+async function callOpenAIVision(imageUri: string, signal?: AbortSignal | null): Promise<AnalyzedProduct> {
   const base64 = await readImageAsBase64(imageUri);
 
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+  const response = await fetchWithTimeout("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -488,7 +545,7 @@ async function callOpenAIVision(imageUri: string): Promise<AnalyzedProduct> {
       max_tokens: 1024,
       temperature: 0.1,
     }),
-  });
+  }, AI_TIMEOUT_MS, signal);
 
   if (!response.ok) {
     const err = await response.text();
