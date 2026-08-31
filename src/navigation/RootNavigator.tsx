@@ -10,6 +10,7 @@ import SellerTabs from "@/navigation/SellerTabs";
 import { Ionicons } from "@expo/vector-icons";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { ensureBucketExists } from "@/services/storage";
 import {
   configureNotificationHandler,
   registerForPushNotifications,
@@ -80,6 +81,7 @@ export default function RootNavigator() {
   useEffect(() => {
     if (session && profile) {
       syncPendingActions();
+      ensureBucketExists();
     }
   }, [session?.user?.id]);
 

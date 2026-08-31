@@ -31,11 +31,13 @@ interface InventoryState {
     type: string,
     tags?: string[],
     quantity?: number,
-    imageUrl?: string | null
+    imageUrl?: string | null,
+    price?: number
   ) => Promise<{ success: boolean; item?: InventoryItem; error?: string }>;
   deductItem: (
     inventoryId: string,
-    localProofUri: string
+    localProofUri: string,
+    salePrice?: number
   ) => Promise<{ success: boolean; error?: string }>;
   fetchPendingProofs: () => Promise<void>;
   updateProofStatus: (
@@ -44,7 +46,17 @@ interface InventoryState {
   ) => Promise<void>;
   fetchSellerProofs: (sellerId: string) => Promise<void>;
   syncPendingActions: () => Promise<void>;
+  updateItem: (
+    itemId: string,
+    updates: { item_name?: string; type?: string; quantity?: number; price?: number; image_url?: string | null }
+  ) => Promise<{ success: boolean; error?: string }>;
+  deleteItem: (itemId: string) => Promise<{ success: boolean; error?: string }>;
+  subscribeToInventory: (shopId: string) => void;
+  unsubscribeFromInventory: () => void;
 }
+
+// Keep a reference to the current channel outside the store
+let inventoryChannel: any = null;
 
 export const useInventoryStore = create<InventoryState>((set, get) => ({
   items: [],
@@ -162,7 +174,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     }
   },
 
-  upsertItem: async (shopId, itemName, type, tags = [], quantity = 1, imageUrl = null) => {
+  upsertItem: async (shopId, itemName, type, tags = [], quantity = 1, imageUrl = null, price = 0) => {
     const sanitizedItemName = sanitizeInput(itemName);
     const sanitizedType = sanitizeInput(type);
 
@@ -207,7 +219,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       // Queue for sync when back online
       await addToPendingSync({
         type: "upsert_item",
-        payload: { shopId, itemName: sanitizedItemName, type: sanitizedType, tags: sanitizedTags, quantity },
+        payload: { shopId, itemName: sanitizedItemName, type: sanitizedType, tags: sanitizedTags, quantity, price },
       });
 
       // Optimistically update local cache
@@ -218,7 +230,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       let updatedItems: InventoryItem[];
       if (existing) {
         updatedItems = cached.map((i) =>
-          i.id === existing.id ? { ...i, quantity: i.quantity + quantity } : i
+          i.id === existing.id ? { ...i, quantity: i.quantity + quantity, price: price || i.price } : i
         );
       } else {
         const newItem: InventoryItem = {
@@ -227,6 +239,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
           item_name: sanitizedItemName,
           type: sanitizedType,
           quantity: quantity,
+          price: price,
           tags: sanitizedTags,
           image_url: null,
           created_at: new Date().toISOString(),
@@ -248,6 +261,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         p_tags: sanitizedTags,
         p_quantity: quantity,
         p_image_url: imageUrl,
+        p_price: price,
       });
 
       if (error) throw error;
@@ -259,7 +273,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     }
   },
 
-  deductItem: async (inventoryId, localProofUri) => {
+  deductItem: async (inventoryId, localProofUri, salePrice = 0) => {
     const uuidRegex =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!inventoryId || !uuidRegex.test(inventoryId)) {
@@ -282,7 +296,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         // Queue the deduct for sync
         await addToPendingSync({
           type: "deduct_item",
-          payload: { inventoryId, sellerId: user.id, proofUri: localProofUri },
+          payload: { inventoryId, sellerId: user.id, proofUri: localProofUri, salePrice },
         });
 
         // Optimistically decrement in cache
@@ -301,26 +315,35 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         return { success: true };
       }
 
-      // Online: upload and deduct normally
-      const { url: proofUrl, error: uploadError } = await uploadProofImage(
-        localProofUri,
-        user.id
-      );
+      // Online: upload proof image to Supabase Storage
+      let proofUrl = "";
+      let uploadError = "";
 
-      if (uploadError) {
-        console.warn("Upload failed, using local URI:", uploadError);
+      // Try upload up to 2 times
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await uploadProofImage(localProofUri, user.id);
+        if (result.url) {
+          proofUrl = result.url;
+          break;
+        }
+        uploadError = result.error || "Upload failed";
+        console.warn(`Upload attempt ${attempt + 1} failed:`, uploadError);
       }
 
-      const finalUrl = proofUrl || localProofUri;
-
-      if (!finalUrl.startsWith("http")) {
-        return { success: false, error: "Invalid proof URL" };
+      if (!proofUrl || !proofUrl.startsWith("http")) {
+        return {
+          success: false,
+          error: `Failed to upload proof image: ${uploadError}. Please check your internet connection and try again.`,
+        };
       }
+
+      const finalUrl = proofUrl;
 
       const { data, error } = await supabase.rpc("deduct_inventory", {
         p_inventory_id: inventoryId,
         p_seller_id: user.id,
         p_proof_url: finalUrl,
+        p_sale_price: salePrice,
       });
 
       if (error) throw error;
@@ -353,15 +376,38 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         return;
       }
 
-      const { data, error } = await supabase
-        .from("sales_proof")
-        .select("*, inventory(*), seller:users(full_name, role)")
-        .eq("status", "pending_review")
-        .order("created_at", { ascending: false });
+      // Use SECURITY DEFINER function to bypass RLS join issues
+      const { data, error } = await supabase.rpc("get_pending_proofs");
 
-      if (error) throw error;
+      if (error) {
+        // Fallback: try direct query
+        console.warn("RPC failed, trying direct query:", error.message);
+        const { data: fallback, error: fallbackError } = await supabase
+          .from("sales_proof")
+          .select("*, inventory(*), seller:users(full_name, role)")
+          .eq("status", "pending_review")
+          .order("created_at", { ascending: false });
+        if (fallbackError) throw fallbackError;
+        const proofs = fallback as SalesProof[];
+        set({ proofs, isOfflineMode: false });
+        await cacheProofs(proofs);
+        return;
+      }
 
-      const proofs = data as SalesProof[];
+      const proofs = (data || []).map((row: any) => ({
+        id: row.id,
+        inventory_id: row.inventory_id,
+        seller_id: row.seller_id,
+        proof_url: row.proof_url,
+        status: row.status,
+        sale_price: row.sale_price,
+        notes: row.notes,
+        reviewed_by: row.reviewed_by,
+        reviewed_at: row.reviewed_at,
+        created_at: row.created_at,
+        inventory: { item_name: row.item_name, type: row.item_type, price: row.item_price },
+        seller: { full_name: row.seller_name, role: row.seller_role },
+      })) as SalesProof[];
       set({ proofs, isOfflineMode: false });
       await cacheProofs(proofs);
     } catch (error: any) {
@@ -398,9 +444,11 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         payload: { proofId, status },
       });
 
-      // Optimistically update local cache
+      // Optimistically update local cache — change status, don't remove
       set((state) => ({
-        proofs: state.proofs.filter((p) => p.id !== proofId),
+        proofs: state.proofs.map((p) =>
+          p.id === proofId ? { ...p, status, reviewed_at: new Date().toISOString() } : p
+        ),
       }));
 
       // Send notification locally
@@ -410,19 +458,29 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         await sendSaleRejectedNotification("Item", "Seller");
       }
 
+      // Remove from list after 2 seconds so manager sees the status change
+      setTimeout(() => {
+        set((state) => ({
+          proofs: state.proofs.filter((p) => p.id !== proofId),
+        }));
+      }, 2000);
+
       return;
     }
 
     try {
       const { error } = await supabase
         .from("sales_proof")
-        .update({ status })
+        .update({ status, reviewed_at: new Date().toISOString() })
         .eq("id", proofId);
 
       if (error) throw error;
 
+      // Update status locally — don't remove immediately
       set((state) => ({
-        proofs: state.proofs.filter((p) => p.id !== proofId),
+        proofs: state.proofs.map((p) =>
+          p.id === proofId ? { ...p, status, reviewed_at: new Date().toISOString() } : p
+        ),
       }));
 
       // Send notification
@@ -431,8 +489,142 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       } else {
         await sendSaleRejectedNotification("Item", "Seller");
       }
+
+      // Remove from list after 2 seconds so manager sees the status change
+      setTimeout(() => {
+        set((state) => ({
+          proofs: state.proofs.filter((p) => p.id !== proofId),
+        }));
+      }, 2000);
     } catch (error: any) {
       set({ error: error.message });
+    }
+  },
+
+  updateItem: async (itemId, updates) => {
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!itemId || !uuidRegex.test(itemId)) {
+      return { success: false, error: "Invalid item ID" };
+    }
+
+    // Validate fields if provided
+    if (updates.item_name !== undefined) {
+      const sanitized = sanitizeInput(updates.item_name);
+      if (!sanitized || sanitized.length < 1) {
+        return { success: false, error: "Item name is required" };
+      }
+      if (sanitized.length > 200) {
+        return { success: false, error: "Item name must be 200 characters or less" };
+      }
+      updates.item_name = sanitized;
+    }
+
+    if (updates.type !== undefined) {
+      const validTypes = ["electronics", "clothing", "grocery", "accessories", "general"];
+      if (!validTypes.includes(updates.type)) {
+        return { success: false, error: "Invalid item type" };
+      }
+    }
+
+    if (updates.quantity !== undefined) {
+      if (!Number.isInteger(updates.quantity) || updates.quantity < 0 || updates.quantity > 999999) {
+        return { success: false, error: "Quantity must be between 0 and 999999" };
+      }
+    }
+
+    if (updates.price !== undefined) {
+      if (typeof updates.price !== "number" || updates.price < 0) {
+        return { success: false, error: "Price must be 0 or greater" };
+      }
+    }
+
+    const online = await isOnline();
+
+    if (!online) {
+      // Optimistic update in cache
+      const cached = await getStaleInventory() || [];
+      const updated = cached.map((i) =>
+        i.id === itemId ? { ...i, ...updates, updated_at: new Date().toISOString() } : i
+      );
+      await cacheInventory(updated);
+
+      const { profile } = useAuthStore.getState();
+      if (profile?.shop_id) {
+        set({ items: updated.filter((i) => i.shop_id === profile.shop_id) });
+      }
+
+      await addToPendingSync({
+        type: "update_item",
+        payload: { itemId, updates },
+      });
+
+      return { success: true };
+    }
+
+    try {
+      const { error } = await supabase
+        .from("inventory")
+        .update(updates)
+        .eq("id", itemId);
+
+      if (error) throw error;
+
+      // Refresh the inventory
+      const { profile } = useAuthStore.getState();
+      if (profile?.shop_id) {
+        await get().fetchInventory(profile.shop_id);
+      }
+
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message };
+    }
+  },
+
+  deleteItem: async (itemId: string) => {
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!itemId || !uuidRegex.test(itemId)) {
+      return { success: false, error: "Invalid item ID" };
+    }
+
+    const online = await isOnline();
+
+    if (!online) {
+      await addToPendingSync({
+        type: "delete_item",
+        payload: { itemId },
+      });
+
+      const cached = await getStaleInventory() || [];
+      const updated = cached.filter((i) => i.id !== itemId);
+      await cacheInventory(updated);
+
+      const { profile } = useAuthStore.getState();
+      if (profile?.shop_id) {
+        set({ items: updated.filter((i) => i.shop_id === profile.shop_id) });
+      }
+
+      return { success: true };
+    }
+
+    try {
+      const { error } = await supabase
+        .from("inventory")
+        .delete()
+        .eq("id", itemId);
+
+      if (error) throw error;
+
+      const { profile } = useAuthStore.getState();
+      if (profile?.shop_id) {
+        await get().fetchInventory(profile.shop_id);
+      }
+
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message };
     }
   },
 
@@ -460,16 +652,38 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         return;
       }
 
-      const { data, error } = await supabase
-        .from("sales_proof")
-        .select("*, inventory(item_name, type)")
-        .eq("seller_id", sellerId)
-        .order("created_at", { ascending: false })
-        .limit(20);
+      // Use SECURITY DEFINER function to bypass RLS join issues
+      const { data, error } = await supabase.rpc("get_my_proofs", { p_seller_id: sellerId });
 
-      if (error) throw error;
+      if (error) {
+        // Fallback: try direct query
+        const { data: fallback, error: fallbackError } = await supabase
+          .from("sales_proof")
+          .select("*, inventory(item_name, type, price)")
+          .eq("seller_id", sellerId)
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (fallbackError) throw fallbackError;
+        const proofs = fallback as SalesProof[];
+        set({ proofs, isOfflineMode: false });
+        await cacheProofs(proofs);
+        return;
+      }
 
-      const proofs = data as SalesProof[];
+      const proofs = (data || []).map((row: any) => ({
+        id: row.id,
+        inventory_id: row.inventory_id,
+        seller_id: row.seller_id,
+        proof_url: row.proof_url,
+        status: row.status,
+        sale_price: row.sale_price,
+        notes: row.notes,
+        reviewed_by: row.reviewed_by,
+        reviewed_at: row.reviewed_at,
+        created_at: row.created_at,
+        inventory: { item_name: row.item_name, type: row.item_type, price: row.item_price },
+        seller: { full_name: row.seller_name, role: row.seller_role },
+      })) as SalesProof[];
       set({ proofs, isOfflineMode: false });
       await cacheProofs(proofs);
     } catch (error: any) {
@@ -503,18 +717,28 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       try {
         switch (action.type) {
           case "upsert_item": {
-            const { shopId, itemName, type, tags } = action.payload;
+            const { shopId, itemName, type, tags, price } = action.payload;
             const { error } = await supabase.rpc("upsert_inventory", {
               p_shop_id: shopId,
               p_item_name: itemName,
               p_type: type,
               p_tags: tags,
+              p_price: price || 0,
             });
             if (error) throw error;
             break;
           }
+          case "update_item": {
+            const { itemId, updates } = action.payload;
+            const { error } = await supabase
+              .from("inventory")
+              .update(updates)
+              .eq("id", itemId);
+            if (error) throw error;
+            break;
+          }
           case "deduct_item": {
-            const { inventoryId, sellerId, proofUri } = action.payload;
+            const { inventoryId, sellerId, proofUri, salePrice } = action.payload;
             const { url: proofUrl } = await uploadProofImage(proofUri, sellerId);
             const finalUrl = proofUrl || proofUri;
             if (finalUrl.startsWith("http")) {
@@ -522,9 +746,19 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
                 p_inventory_id: inventoryId,
                 p_seller_id: sellerId,
                 p_proof_url: finalUrl,
+                p_sale_price: salePrice || 0,
               });
               if (error) throw error;
             }
+            break;
+          }
+          case "delete_item": {
+            const { itemId } = action.payload;
+            const { error } = await supabase
+              .from("inventory")
+              .delete()
+              .eq("id", itemId);
+            if (error) throw error;
             break;
           }
           case "update_proof": {
@@ -542,6 +776,53 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         console.error(`Sync failed for ${action.type}:`, error);
         await incrementRetryCount(action.id);
       }
+    }
+  },
+
+  subscribeToInventory: (shopId: string) => {
+    // Unsubscribe any existing channel first
+    if (inventoryChannel) {
+      inventoryChannel.unsubscribe();
+      inventoryChannel = null;
+    }
+
+    inventoryChannel = supabase
+      .channel(`inventory:${shopId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "inventory",
+          filter: `shop_id=eq.${shopId}`,
+        },
+        (payload) => {
+          const { eventType, new: newRecord, old: oldRecord } = payload;
+          const currentItems = get().items;
+
+          if (eventType === "INSERT") {
+            const exists = currentItems.find((i) => i.id === newRecord.id);
+            if (!exists) {
+              set({ items: [...currentItems, newRecord as InventoryItem] });
+            }
+          } else if (eventType === "UPDATE") {
+            set({
+              items: currentItems.map((i) =>
+                i.id === newRecord.id ? (newRecord as InventoryItem) : i
+              ),
+            });
+          } else if (eventType === "DELETE") {
+            set({ items: currentItems.filter((i) => i.id !== oldRecord.id) });
+          }
+        }
+      )
+      .subscribe();
+  },
+
+  unsubscribeFromInventory: () => {
+    if (inventoryChannel) {
+      inventoryChannel.unsubscribe();
+      inventoryChannel = null;
     }
   },
 }));

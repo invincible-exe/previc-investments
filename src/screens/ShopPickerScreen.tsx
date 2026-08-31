@@ -8,6 +8,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "@/lib/supabase";
+import { useAuthStore } from "@/stores/authStore";
 import { FloatingOrbs } from "@/components/UI";
 import { AnimatedListItem } from "@/components/AnimatedListItem"
 
@@ -135,10 +136,23 @@ export default function ShopPickerScreen({ onShopSelected }: Props) {
     if (data) setShops(data as Shop[]);
   };
 
-  const handleContinue = () => {
-    if (selectedShop) {
-      onShopSelected(selectedShop);
+  const handleContinue = async () => {
+    if (!selectedShop) return;
+
+    // Update the user's shop_id in the database so RLS policies work
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        await supabase
+          .from("users")
+          .update({ shop_id: selectedShop })
+          .eq("id", user.id);
+      }
+    } catch (e) {
+      console.warn("Failed to update user shop_id:", e);
     }
+
+    onShopSelected(selectedShop);
   };
 
   return (

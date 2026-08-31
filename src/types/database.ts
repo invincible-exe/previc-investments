@@ -21,6 +21,7 @@ export interface InventoryItem {
   item_name: string;
   type: string;
   quantity: number;
+  price: number;
   tags: string[];
   image_url: string | null;
   created_at: string;
@@ -33,7 +34,10 @@ export interface SalesProof {
   seller_id: string;
   proof_url: string;
   status: "pending_review" | "approved" | "rejected";
+  sale_price: number;
   notes: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
   created_at: string;
   // Joined fields (optional)
   inventory?: InventoryItem;
@@ -44,4 +48,5 @@ export interface AnalyzedProduct {
   itemName: string;
   type: string;
   labels: string[];
+  barcodes?: string[];
 }
