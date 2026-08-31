@@ -293,17 +293,38 @@ export default function BarcodeScanner() {
   };
 
   const handleCaptureSaleProof = async () => {
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert("Permission Denied", "Camera permission is required.");
-      return;
-    }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ["images"],
-      quality: 0.7,
-    });
-    if (!result.canceled && result.assets[0]) {
+    try {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Permission Denied", "Camera permission is required.");
+        return;
+      }
+
+      let result;
+      try {
+        result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ["images"],
+          quality: 0.7,
+          allowsEditing: false,
+          exif: false,
+        });
+      } catch (pickerErr: any) {
+        console.warn("Camera launch failed:", pickerErr);
+        Alert.alert(
+          "Camera Error",
+          "Could not open camera. Please try again or check camera permissions."
+        );
+        return;
+      }
+
+      if (!result || result.canceled || !result.assets?.[0]) {
+        return;
+      }
+
       setSellProofImage(result.assets[0].uri);
+    } catch (e: any) {
+      console.warn("Capture sale proof failed:", e);
+      Alert.alert("Error", e?.message || "Failed to capture proof. Please try again.");
     }
   };
 
