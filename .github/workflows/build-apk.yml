@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: inventory-app/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Setup Expo CLI
         uses: expo/expo-github-action@v8
@@ -41,7 +41,6 @@ jobs:
           token: ${{ secrets.EXPO_TOKEN }}
 
       - name: Install dependencies
-        working-directory: inventory-app
         run: npm ci
 
       - name: Determine build profile
@@ -54,7 +53,6 @@ jobs:
           fi
 
       - name: Build APK
-        working-directory: inventory-app
         run: |
           eas build \
             --platform android \
