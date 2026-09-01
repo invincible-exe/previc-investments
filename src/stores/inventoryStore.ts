@@ -267,8 +267,32 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
 
       if (error) throw error;
 
-      await get().fetchInventory(shopId);
-      return { success: true, item: data as InventoryItem };
+      // Optimistic local update instead of full re-fetch for instant UI feedback
+      const newItem = data as InventoryItem;
+      if (newItem && newItem.id) {
+        set((state) => {
+          const existing = state.items.find(
+            (i) => i.shop_id === shopId && i.item_name === sanitizedItemName
+          );
+          if (existing) {
+            // Update existing item in-place
+            return {
+              items: state.items.map((i) =>
+                i.id === existing.id
+                  ? { ...i, quantity: i.quantity + quantity, price: price || i.price, image_url: imageUrl || i.image_url, updated_at: new Date().toISOString() }
+                  : i
+              ),
+            };
+          }
+          // Add new item to local state
+          return { items: [...state.items, newItem] };
+        });
+      }
+
+      // Background refresh to stay in sync with server (non-blocking)
+      get().fetchInventory(shopId).catch(() => {});
+
+      return { success: true, item: newItem };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
@@ -349,9 +373,19 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
 
       if (error) throw error;
 
+      // Optimistic local decrement for instant UI feedback
+      set((state) => ({
+        items: state.items.map((i) =>
+          i.id === inventoryId
+            ? { ...i, quantity: Math.max(0, i.quantity - 1), updated_at: new Date().toISOString() }
+            : i
+        ),
+      }));
+
+      // Background refresh (non-blocking)
       const { profile } = useAuthStore.getState();
       if (profile?.shop_id) {
-        await get().fetchInventory(profile.shop_id);
+        get().fetchInventory(profile.shop_id).catch(() => {});
       }
 
       return { success: true };
@@ -604,10 +638,17 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
 
       if (error) throw error;
 
-      // Refresh the inventory
+      // Optimistic local update for instant UI feedback
+      set((state) => ({
+        items: state.items.map((i) =>
+          i.id === itemId ? { ...i, ...updates, updated_at: new Date().toISOString() } : i
+        ),
+      }));
+
+      // Background refresh (non-blocking)
       const { profile } = useAuthStore.getState();
       if (profile?.shop_id) {
-        await get().fetchInventory(profile.shop_id);
+        get().fetchInventory(profile.shop_id).catch(() => {});
       }
 
       return { success: true };
@@ -641,9 +682,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       }
 
       return { success: true };
-    }
-
-    try {
+    }      try {
       const { error } = await supabase
         .from("inventory")
         .delete()
@@ -651,9 +690,15 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
 
       if (error) throw error;
 
+      // Optimistic local removal for instant UI feedback
+      set((state) => ({
+        items: state.items.filter((i) => i.id !== itemId),
+      }));
+
+      // Background refresh (non-blocking)
       const { profile } = useAuthStore.getState();
       if (profile?.shop_id) {
-        await get().fetchInventory(profile.shop_id);
+        get().fetchInventory(profile.shop_id).catch(() => {});
       }
 
       return { success: true };

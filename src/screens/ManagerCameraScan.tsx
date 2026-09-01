@@ -300,62 +300,66 @@ export default function ManagerCameraScan() {
             height: 300,
           }}
         >
-          {showCamera && !capturedImage ? (
-            <View style={{ flex: 1 }}>
-              <CameraView
-                ref={cameraRef}
-                style={{ width: "100%", height: "100%" }}
-                facing="back"
-              />
-              {/* Overlays (must be siblings, not children of CameraView) */}
-              {[
-                { top: 12, left: 12 },
-                { top: 12, right: 12 },
-                { bottom: 12, left: 12 },
-                { bottom: 12, right: 12 },
-              ].map((pos, i) => (
-                <View
-                  key={i}
-                  style={[
-                    {
-                      position: "absolute",
-                      width: 24,
-                      height: 24,
-                      borderColor: analyzing ? "#0ea5e9" : "#4b5563",
-                      borderLeftWidth: i % 2 === 0 ? 3 : 0,
-                      borderRightWidth: i % 2 === 1 ? 3 : 0,
-                      borderTopWidth: i < 2 ? 3 : 0,
-                      borderBottomWidth: i >= 2 ? 3 : 0,
-                      borderRadius: 2,
-                    },
-                    pos as any,
-                  ]}
-                />
-              ))}
-              {analyzing && (
-                <Animated.View
-                  style={{
+          {/* CameraView is ALWAYS mounted — hides via opacity when not in use so it's instantly ready */}
+          <View style={{ flex: 1 }}>
+            <CameraView
+              ref={cameraRef}
+              style={{
+                width: "100%",
+                height: "100%",
+                opacity: showCamera && !capturedImage ? 1 : 0,
+              }}
+              facing="back"
+            />
+            {/* Overlays (must be siblings, not children of CameraView) */}
+            {showCamera && !capturedImage && [
+              { top: 12, left: 12 },
+              { top: 12, right: 12 },
+              { bottom: 12, left: 12 },
+              { bottom: 12, right: 12 },
+            ].map((pos, i) => (
+              <View
+                key={i}
+                style={[
+                  {
                     position: "absolute",
-                    left: 0,
-                    right: 0,
-                    height: 3,
-                    backgroundColor: "#0ea5e9",
-                    transform: [{ translateY: scanLineY }],
-                    shadowColor: "#0ea5e9",
-                    shadowOffset: { width: 0, height: 0 },
-                    shadowOpacity: 0.8,
-                    shadowRadius: 10,
-                  }}
-                />
-              )}
-            </View>
-          ) : capturedImage ? (
+                    width: 24,
+                    height: 24,
+                    borderColor: analyzing ? "#0ea5e9" : "#4b5563",
+                    borderLeftWidth: i % 2 === 0 ? 3 : 0,
+                    borderRightWidth: i % 2 === 1 ? 3 : 0,
+                    borderTopWidth: i < 2 ? 3 : 0,
+                    borderBottomWidth: i >= 2 ? 3 : 0,
+                    borderRadius: 2,
+                  },
+                  pos as any,
+                ]}
+              />
+            ))}
+            {analyzing && (
+              <Animated.View
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  height: 3,
+                  backgroundColor: "#0ea5e9",
+                  transform: [{ translateY: scanLineY }],
+                  shadowColor: "#0ea5e9",
+                  shadowOffset: { width: 0, height: 0 },
+                  shadowOpacity: 0.8,
+                  shadowRadius: 10,
+                }}
+              />
+            )}
+          </View>
+          {capturedImage && (
             <Image
               source={{ uri: capturedImage }}
-              style={{ width: "100%", height: "100%" }}
+              style={{ width: "100%", height: "100%", position: "absolute" }}
               resizeMode="cover"
             />
-          ) : null}
+          )}
         </Animated.View>
       </View>
 

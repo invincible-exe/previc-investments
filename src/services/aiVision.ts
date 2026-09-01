@@ -274,12 +274,13 @@ export async function analyzeReceiptImage(
   return { amount: 0, recipient: "", transactionId: "", date: "", rawText: "" };
 }
 async function readImageAsBase64(imageUri: string): Promise<string> {
-  // Resize and compress before encoding for much faster API calls
+  // Resize and compress before encoding for faster API calls
+  // 480px width keeps image recognizable while reducing base64 size ~40% vs 600px
   const manipulated = await ImageManipulator.manipulateAsync(
     imageUri,
-    [{ resize: { width: 600 } }],
+    [{ resize: { width: 480 } }],
     {
-      compress: 0.5,
+      compress: 0.45,
       format: ImageManipulator.SaveFormat.JPEG,
       base64: true,
     }

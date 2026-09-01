@@ -827,51 +827,57 @@ export default function BarcodeScanner() {
                 borderStyle: sellProofImage ? "solid" : "dashed",
               }}
             >
-              {sellShowCamera && !sellProofImage ? (
-                <View style={{ flex: 1 }}>
-                  <CameraView
-                    ref={sellCameraRef}
-                    style={{ width: "100%", height: "100%" }}
-                    facing="back"
+              {/* CameraView is ALWAYS mounted — hides via opacity when not in use */}
+              <View style={{ flex: 1 }}>
+                <CameraView
+                  ref={sellCameraRef}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    opacity: sellShowCamera && !sellProofImage ? 1 : 0,
+                  }}
+                  facing="back"
+                />
+                {/* Camera overlay corners */}
+                {sellShowCamera && !sellProofImage && [
+                  { top: 8, left: 8 },
+                  { top: 8, right: 8 },
+                  { bottom: 8, left: 8 },
+                  { bottom: 8, right: 8 },
+                ].map((pos, i) => (
+                  <View
+                    key={i}
+                    style={[
+                      {
+                        position: "absolute",
+                        width: 20,
+                        height: 20,
+                        borderColor: "#0ea5e9",
+                        borderLeftWidth: i % 2 === 0 ? 3 : 0,
+                        borderRightWidth: i % 2 === 1 ? 3 : 0,
+                        borderTopWidth: i < 2 ? 3 : 0,
+                        borderBottomWidth: i >= 2 ? 3 : 0,
+                      },
+                      pos as any,
+                    ]}
                   />
-                  {/* Camera overlay corners */}
-                  {[
-                    { top: 8, left: 8 },
-                    { top: 8, right: 8 },
-                    { bottom: 8, left: 8 },
-                    { bottom: 8, right: 8 },
-                  ].map((pos, i) => (
-                    <View
-                      key={i}
-                      style={[
-                        {
-                          position: "absolute",
-                          width: 20,
-                          height: 20,
-                          borderColor: "#0ea5e9",
-                          borderLeftWidth: i % 2 === 0 ? 3 : 0,
-                          borderRightWidth: i % 2 === 1 ? 3 : 0,
-                          borderTopWidth: i < 2 ? 3 : 0,
-                          borderBottomWidth: i >= 2 ? 3 : 0,
-                        },
-                        pos as any,
-                      ]}
-                    />
-                  ))}
+                ))}
+                {sellShowCamera && !sellProofImage && (
                   <View style={{ position: "absolute", bottom: 10, left: 0, right: 0, alignItems: "center" }}>
                     <Text className="text-white text-xs font-medium" style={{ textShadowColor: 'rgba(0,0,0,0.8)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 }}>
                       Align receipt in frame
                     </Text>
                   </View>
-                </View>
-              ) : sellProofImage ? (
-                <View style={{ flex: 1 }}>
+                )}
+              </View>
+              {sellProofImage && (
+                <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
                   <Image source={{ uri: sellProofImage }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
                   <View style={{ position: "absolute", top: 10, right: 10, backgroundColor: "rgba(34,197,94,0.9)", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
                     <Text className="text-white text-xs font-bold">✓ Captured</Text>
                   </View>
                 </View>
-              ) : null}
+              )}
             </View>
 
             {/* Capture buttons */}
