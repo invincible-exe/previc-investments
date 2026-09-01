@@ -13,6 +13,7 @@ import {
   TextInput,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import { CameraView } from "expo-camera";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuthStore } from "@/stores/authStore";
@@ -149,6 +150,8 @@ export default function SellerDashboard({ shopId }: Props) {
     item: InventoryItem | null;
   }>({ visible: false, item: null });
   const [proofImage, setProofImage] = useState<string | null>(null);
+  const [showCamera, setShowCamera] = useState(true);
+  const proofCameraRef = useRef<any>(null);
   const [submitting, setSubmitting] = useState(false);
   const [viewerImage, setViewerImage] = useState<{ uri: string; name: string } | null>(null);
   const [salePrice, setSalePrice] = useState<string>("");
@@ -218,6 +221,7 @@ export default function SellerDashboard({ shopId }: Props) {
   const openModal = (item: InventoryItem) => {
     setProofModal({ visible: true, item });
     setProofImage(null);
+    setShowCamera(true);
     setSalePrice(item.price != null && item.price > 0 ? String(item.price) : "");
     Animated.parallel([
       Animated.spring(modalSlide, {
@@ -249,46 +253,29 @@ export default function SellerDashboard({ shopId }: Props) {
     ]).start(() => {
       setProofModal({ visible: false, item: null });
       setProofImage(null);
+      setShowCamera(true);
       setSalePrice("");
     });
   };
 
   const handleCaptureProof = async () => {
+    if (!proofCameraRef.current) {
+      Alert.alert("Error", "Camera not ready. Please try again.");
+      return;
+    }
     try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== "granted") {
-        Alert.alert("Permission Denied", "Camera permission is required.");
-        return;
-      }
-
-      let result;
-      try {
-        result = await ImagePicker.launchCameraAsync({
-          mediaTypes: ["images"],
-          quality: 0.3,
-          allowsEditing: false,
-          exif: false,
-        });
-      } catch (pickerErr: any) {
-        console.warn("Camera launch failed:", pickerErr);
-        Alert.alert(
-          "Camera Error",
-          "Could not open camera. Please try again or check camera permissions."
-        );
-        return;
-      }
-
-      if (!result || result.canceled || !result.assets?.[0]) {
-        return;
-      }
-
-      const imageUri = result.assets[0].uri;
-      setProofImage(imageUri);
+      const photo = await proofCameraRef.current.takePictureAsync({
+        quality: 0.3,
+        skipProcessing: true,
+      });
+      if (!photo?.uri) return;
+      setProofImage(photo.uri);
+      setShowCamera(false);
 
       // AI reads the M-Pesa amount from the screenshot
       setReadingReceipt(true);
       try {
-        const receipt = await analyzeReceiptImage(imageUri);
+        const receipt = await analyzeReceiptImage(photo.uri);
         if (receipt.amount > 0) {
           setSalePrice(String(receipt.amount));
           Alert.alert(
@@ -310,6 +297,48 @@ export default function SellerDashboard({ shopId }: Props) {
       console.warn("Capture proof failed:", e);
       Alert.alert("Error", e?.message || "Failed to capture proof. Please try again.");
     }
+  };
+
+  const handleCaptureProofFromGallery = async () => {
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Permission Denied", "Photo library permission is required.");
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.3,
+        allowsEditing: false,
+        exif: false,
+      });
+      if (!result || result.canceled || !result.assets?.[0]) return;
+      const imageUri = result.assets[0].uri;
+      setProofImage(imageUri);
+      setShowCamera(false);
+      setReadingReceipt(true);
+      try {
+        const receipt = await analyzeReceiptImage(imageUri);
+        if (receipt.amount > 0) {
+          setSalePrice(String(receipt.amount));
+          Alert.alert(
+            "📱 Amount Detected",
+            `KES ${receipt.amount.toLocaleString()} detected from payment receipt${receipt.recipient ? "\nTo: " + receipt.recipient : ""}`
+          );
+        }
+      } catch (e) {
+        console.warn("Receipt analysis failed:", e);
+      } finally {
+        setReadingReceipt(false);
+      }
+    } catch (e: any) {
+      Alert.alert("Error", e?.message || "Failed to pick image.");
+    }
+  };
+
+  const handleRetakeProof = () => {
+    setProofImage(null);
+    setShowCamera(true);
   };
 
   const handleSubmitSale = async () => {
@@ -575,10 +604,8 @@ export default function SellerDashboard({ shopId }: Props) {
                 </View>
               )}
 
-              {/* Proof Image Area */}
-              <TouchableOpacity
-                onPress={handleCaptureProof}
-                activeOpacity={0.8}
+              {/* Proof Image Area — inline CameraView */}
+              <View
                 style={{
                   height: 220,
                   borderRadius: 20,
@@ -589,8 +616,19 @@ export default function SellerDashboard({ shopId }: Props) {
                   borderStyle: proofImage ? "solid" : "dashed",
                 }}
               >
-                {proofImage ? (
-                  <View style={{ flex: 1 }}>
+                <View style={{ flex: 1 }}>
+                  <CameraView
+                    ref={proofCameraRef}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      opacity: showCamera && !proofImage ? 1 : 0,
+                    }}
+                    facing="back"
+                  />
+                </View>
+                {proofImage && (
+                  <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
                     <Image
                       source={{ uri: proofImage }}
                       style={{ width: "100%", height: "100%" }}
@@ -607,35 +645,27 @@ export default function SellerDashboard({ shopId }: Props) {
                         paddingVertical: 4,
                       }}
                     >
-                      <Text className="text-white text-xs font-bold">
-                        ✓ Captured
-                      </Text>
+                      <Text className="text-white text-xs font-bold">✓ Captured</Text>
                     </View>
                   </View>
-                ) : (
-                  <LinearGradient
-                    colors={["#11111b", "#1e1e2e"]}
-                    style={{
-                      flex: 1,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <View
-                      className="w-16 h-16 rounded-2xl items-center justify-center mb-3"
-                      style={{ backgroundColor: "rgba(14,165,233,0.1)" }}
-                    >
-                      <Ionicons name="camera" size={32} color="#4b5563" />
-                    </View>
-                    <Text className="text-gray-500 font-medium">
-                      Tap to capture receipt
-                    </Text>
-                    <Text className="text-gray-600 text-xs mt-1">
-                      M-Pesa screenshot or paper receipt
-                    </Text>
-                  </LinearGradient>
                 )}
-              </TouchableOpacity>
+              </View>
+
+              {/* Capture / Retake */}
+              {!proofImage ? (
+                <View className="flex-row mt-3 space-x-3">
+                  <View style={{ flex: 1 }}>
+                    <GlowButton title="Capture" icon="camera" onPress={handleCaptureProof} variant="primary" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <GlowButton title="Gallery" icon="images" onPress={handleCaptureProofFromGallery} variant="ghost" />
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity onPress={handleRetakeProof} className="mt-3 items-center py-2">
+                  <Text className="text-gray-400 text-sm font-medium">Retake Photo</Text>
+                </TouchableOpacity>
+              )}
 
               {/* Price Input */}
               <View className="mt-4">

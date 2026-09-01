@@ -15,6 +15,7 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
+import { CameraView } from "expo-camera";
 import { LinearGradient } from "expo-linear-gradient";
 import { useInventoryStore } from "@/stores/inventoryStore";
 import { Ionicons } from "@expo/vector-icons";
@@ -220,6 +221,8 @@ export default function ManagerInventory({ shopId, shopName }: Props) {
   }>({ visible: false, item: null });
   const [sellPrice, setSellPrice] = useState("");
   const [proofImage, setProofImage] = useState<string | null>(null);
+  const [showCamera, setShowCamera] = useState(true);
+  const proofCameraRef = useRef<any>(null);
   const [submitting, setSubmitting] = useState(false);
   const sellModalSlide = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
   const sellModalOpacity = useRef(new Animated.Value(0)).current;
@@ -327,6 +330,7 @@ export default function ManagerInventory({ shopId, shopName }: Props) {
     setSellModal({ visible: true, item });
     setSellPrice(String(item.price || ""));
     setProofImage(null);
+    setShowCamera(true);
     Animated.parallel([
       Animated.spring(sellModalSlide, {
         toValue: 0,
@@ -358,53 +362,54 @@ export default function ManagerInventory({ shopId, shopName }: Props) {
       setSellModal({ visible: false, item: null });
       setSellPrice("");
       setProofImage(null);
+      setShowCamera(true);
     });
   };
 
-  const handleCaptureProof = async () => {
+  const handleCaptureProofFromGallery = async () => {
     try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== "granted") {
-        Alert.alert("Permission Denied", "Camera permission is required.");
+        Alert.alert("Permission Denied", "Photo library permission is required.");
         return;
       }
-
-      let result;
-      try {
-        result = await ImagePicker.launchCameraAsync({
-          mediaTypes: ["images"],
-          quality: 0.5,
-          allowsEditing: false,
-          exif: false,
-        });
-      } catch (pickerErr: any) {
-        console.warn("Camera launch failed:", pickerErr);
-        Alert.alert(
-          "Camera Error",
-          "Could not open camera. Please try again or check camera permissions."
-        );
-        return;
-      }
-
-      if (!result || result.canceled || !result.assets?.[0]) {
-        return;
-      }
-
-      const rawUri = result.assets[0].uri;
-      try {
-        const compressed = await ImageManipulator.manipulateAsync(
-          rawUri,
-          [{ resize: { width: 1000 } }],
-          { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG }
-        );
-        setProofImage(compressed.uri);
-      } catch {
-        setProofImage(rawUri);
-      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.5,
+        allowsEditing: false,
+        exif: false,
+      });
+      if (!result || result.canceled || !result.assets?.[0]) return;
+      setProofImage(result.assets[0].uri);
+      setShowCamera(false);
     } catch (e: any) {
-      console.warn("Capture proof failed:", e);
-      Alert.alert("Error", e?.message || "Failed to capture proof. Please try again.");
+      Alert.alert("Error", e?.message || "Failed to pick image.");
     }
+  };
+
+  const handleCaptureProof = async () => {
+    if (!proofCameraRef.current) {
+      Alert.alert("Error", "Camera not ready. Please try again.");
+      return;
+    }
+    try {
+      const photo = await proofCameraRef.current.takePictureAsync({
+        quality: 0.5,
+        skipProcessing: true,
+      });
+      if (photo?.uri) {
+        setProofImage(photo.uri);
+        setShowCamera(false);
+      }
+    } catch (error: any) {
+      console.warn("Capture proof failed:", error);
+      Alert.alert("Error", error?.message || "Failed to capture proof. Please try again.");
+    }
+  };
+
+  const handleRetakeProof = () => {
+    setProofImage(null);
+    setShowCamera(true);
   };
 
   const handleSubmitSale = async () => {
@@ -769,10 +774,8 @@ export default function ManagerInventory({ shopId, shopName }: Props) {
                   keyboardType="decimal-pad"
                 />
 
-                {/* Proof Image Area */}
-                <TouchableOpacity
-                  onPress={handleCaptureProof}
-                  activeOpacity={0.8}
+                {/* Proof Image Area — inline CameraView */}
+                <View
                   style={{
                     height: 200,
                     borderRadius: 20,
@@ -783,8 +786,25 @@ export default function ManagerInventory({ shopId, shopName }: Props) {
                     borderStyle: proofImage ? "solid" : "dashed",
                   }}
                 >
-                  {proofImage ? (
-                    <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1 }}>
+                    <CameraView
+                      ref={proofCameraRef}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        opacity: showCamera && !proofImage ? 1 : 0,
+                      }}
+                      facing="back"
+                    />
+                    {!showCamera && !proofImage && (
+                      <View style={{ flex: 1, backgroundColor: "#11111b", alignItems: "center", justifyContent: "center" }}>
+                        <Ionicons name="camera" size={32} color="#4b5563" />
+                        <Text className="text-gray-500 mt-2">Tap Capture below</Text>
+                      </View>
+                    )}
+                  </View>
+                  {proofImage && (
+                    <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
                       <Image
                         source={{ uri: proofImage }}
                         style={{ width: "100%", height: "100%" }}
@@ -801,35 +821,27 @@ export default function ManagerInventory({ shopId, shopName }: Props) {
                           paddingVertical: 4,
                         }}
                       >
-                        <Text className="text-white text-xs font-bold">
-                          ✓ Captured
-                        </Text>
+                        <Text className="text-white text-xs font-bold">✓ Captured</Text>
                       </View>
                     </View>
-                  ) : (
-                    <LinearGradient
-                      colors={["#11111b", "#1e1e2e"]}
-                      style={{
-                        flex: 1,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <View
-                        className="w-16 h-16 rounded-2xl items-center justify-center mb-3"
-                        style={{ backgroundColor: "rgba(14,165,233,0.1)" }}
-                      >
-                        <Ionicons name="camera" size={32} color="#4b5563" />
-                      </View>
-                      <Text className="text-gray-500 font-medium">
-                        Tap to capture receipt
-                      </Text>
-                      <Text className="text-gray-600 text-xs mt-1">
-                        M-Pesa screenshot or paper receipt
-                      </Text>
-                    </LinearGradient>
                   )}
-                </TouchableOpacity>
+                </View>
+
+                {/* Capture / Retake */}
+                {!proofImage ? (
+                  <View className="flex-row mt-3 space-x-3">
+                    <View style={{ flex: 1 }}>
+                      <GlowButton title="Capture" icon="camera" onPress={handleCaptureProof} variant="primary" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <GlowButton title="Gallery" icon="images" onPress={handleCaptureProofFromGallery} variant="ghost" />
+                    </View>
+                  </View>
+                ) : (
+                  <TouchableOpacity onPress={handleRetakeProof} className="mt-3 items-center py-2">
+                    <Text className="text-gray-400 text-sm font-medium">Retake Photo</Text>
+                  </TouchableOpacity>
+                )}
 
                 {/* Action Buttons */}
                 <View className="mt-4 space-y-3">
