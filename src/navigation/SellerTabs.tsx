@@ -3,7 +3,6 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import SellerDashboard from "@/screens/SellerDashboard";
 import SellerRecentSales from "@/screens/SellerRecentSales";
-import BarcodeScanner from "@/screens/BarcodeScanner";
 import SettingsScreen from "@/screens/SettingsScreen";
 
 const Tab = createBottomTabNavigator();
@@ -64,20 +63,6 @@ export default function SellerTabs({ shopId }: Props) {
           tabBarIcon: ({ color, size, focused }) => (
             <Ionicons
               name={focused ? "receipt" : "receipt-outline"}
-              size={size}
-              color={color}
-            />
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="BarcodeScan"
-        component={BarcodeScanner}
-        options={{
-          title: "Scan",
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons
-              name={focused ? "barcode" : "barcode-outline"}
               size={size}
               color={color}
             />
