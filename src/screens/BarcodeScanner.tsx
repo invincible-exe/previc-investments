@@ -11,8 +11,8 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { QuantityPicker } from "@/components/QuantityPicker";
 import { supabase } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/authStore";
@@ -61,6 +61,8 @@ export default function BarcodeScanner() {
   const [sellModalVisible, setSellModalVisible] = useState(false);
   const [sellProofImage, setSellProofImage] = useState<string | null>(null);
   const [sellSubmitting, setSellSubmitting] = useState(false);
+  const [sellShowCamera, setSellShowCamera] = useState(true);
+  const sellCameraRef = useRef<any>(null);
 
   // Animations
   const scanLineAnim = useRef(new Animated.Value(0)).current;
@@ -258,6 +260,7 @@ export default function BarcodeScanner() {
     setQuantity(1);
     setSellModalVisible(false);
     setSellProofImage(null);
+    setSellShowCamera(true);
     resultSlide.setValue(30);
     resultOpacity.setValue(0);
   };
@@ -294,38 +297,55 @@ export default function BarcodeScanner() {
 
   const handleCaptureSaleProof = async () => {
     try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== "granted") {
-        Alert.alert("Permission Denied", "Camera permission is required.");
+      if (!sellCameraRef.current) {
+        Alert.alert("Error", "Camera not ready. Please try again.");
         return;
       }
 
-      let result;
-      try {
-        result = await ImagePicker.launchCameraAsync({
-          mediaTypes: ["images"],
-          quality: 0.3,
-          allowsEditing: false,
-          exif: false,
-        });
-      } catch (pickerErr: any) {
-        console.warn("Camera launch failed:", pickerErr);
-        Alert.alert(
-          "Camera Error",
-          "Could not open camera. Please try again or check camera permissions."
-        );
+      const photo = await sellCameraRef.current.takePictureAsync({
+        quality: 0.3,
+        skipProcessing: true,
+      });
+
+      if (photo?.uri) {
+        setSellProofImage(photo.uri);
+        setSellShowCamera(false);
+      }
+    } catch (error: any) {
+      console.warn("Capture sale proof failed:", error);
+      Alert.alert("Error", error?.message || "Failed to capture proof. Please try again.");
+    }
+  };
+
+  const handleCaptureSaleProofFromGallery = async () => {
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Permission Denied", "Photo library permission is required.");
         return;
       }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.3,
+        allowsEditing: false,
+        exif: false,
+      });
 
       if (!result || result.canceled || !result.assets?.[0]) {
         return;
       }
 
       setSellProofImage(result.assets[0].uri);
+      setSellShowCamera(false);
     } catch (e: any) {
-      console.warn("Capture sale proof failed:", e);
-      Alert.alert("Error", e?.message || "Failed to capture proof. Please try again.");
+      Alert.alert("Error", e?.message || "Failed to pick image.");
     }
+  };
+
+  const retakeSellProof = () => {
+    setSellProofImage(null);
+    setSellShowCamera(true);
   };
 
   if (hasPermission === null || !permission) {
@@ -795,12 +815,10 @@ export default function BarcodeScanner() {
               </View>
             )}
 
-            {/* Proof Capture */}
-            <TouchableOpacity
-              onPress={handleCaptureSaleProof}
-              activeOpacity={0.8}
+            {/* Proof Capture - In-app Camera (stable like AI scan) */}
+            <View
               style={{
-                height: 180,
+                height: 220,
                 borderRadius: 16,
                 marginTop: 16,
                 overflow: "hidden",
@@ -809,22 +827,80 @@ export default function BarcodeScanner() {
                 borderStyle: sellProofImage ? "solid" : "dashed",
               }}
             >
-              {sellProofImage ? (
+              {sellShowCamera && !sellProofImage ? (
+                <View style={{ flex: 1 }}>
+                  <CameraView
+                    ref={sellCameraRef}
+                    style={{ width: "100%", height: "100%" }}
+                    facing="back"
+                  />
+                  {/* Camera overlay corners */}
+                  {[
+                    { top: 8, left: 8 },
+                    { top: 8, right: 8 },
+                    { bottom: 8, left: 8 },
+                    { bottom: 8, right: 8 },
+                  ].map((pos, i) => (
+                    <View
+                      key={i}
+                      style={[
+                        {
+                          position: "absolute",
+                          width: 20,
+                          height: 20,
+                          borderColor: "#0ea5e9",
+                          borderLeftWidth: i % 2 === 0 ? 3 : 0,
+                          borderRightWidth: i % 2 === 1 ? 3 : 0,
+                          borderTopWidth: i < 2 ? 3 : 0,
+                          borderBottomWidth: i >= 2 ? 3 : 0,
+                        },
+                        pos as any,
+                      ]}
+                    />
+                  ))}
+                  <View style={{ position: "absolute", bottom: 10, left: 0, right: 0, alignItems: "center" }}>
+                    <Text className="text-white text-xs font-medium" style={{ textShadowColor: 'rgba(0,0,0,0.8)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 }}>
+                      Align receipt in frame
+                    </Text>
+                  </View>
+                </View>
+              ) : sellProofImage ? (
                 <View style={{ flex: 1 }}>
                   <Image source={{ uri: sellProofImage }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
                   <View style={{ position: "absolute", top: 10, right: 10, backgroundColor: "rgba(34,197,94,0.9)", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
                     <Text className="text-white text-xs font-bold">✓ Captured</Text>
                   </View>
                 </View>
-              ) : (
-                <LinearGradient colors={["#11111b", "#1e1e2e"]} style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-                  <Ionicons name="camera" size={32} color="#4b5563" />
-                  <Text className="text-gray-500 text-sm mt-2">Tap to capture receipt</Text>
-                </LinearGradient>
-              )}
-            </TouchableOpacity>
+              ) : null}
+            </View>
 
-            <View className="mt-5 space-y-3">
+            {/* Capture buttons */}
+            {!sellProofImage ? (
+              <View className="flex-row mt-4 space-x-3">
+                <View style={{ flex: 1 }}>
+                  <GlowButton
+                    title="Take Photo"
+                    icon="camera"
+                    onPress={handleCaptureSaleProof}
+                    variant="primary"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <GlowButton
+                    title="Gallery"
+                    icon="images"
+                    onPress={handleCaptureSaleProofFromGallery}
+                    variant="ghost"
+                  />
+                </View>
+              </View>
+            ) : (
+              <TouchableOpacity onPress={retakeSellProof} className="mt-3 items-center py-2">
+                <Text className="text-gray-400 text-sm font-medium">Retake Photo</Text>
+              </TouchableOpacity>
+            )}
+
+            <View className="mt-4 space-y-3">
               <GlowButton
                 title={sellSubmitting ? "Uploading..." : "Confirm Sale (-1)"}
                 icon="checkmark-circle"
@@ -834,7 +910,7 @@ export default function BarcodeScanner() {
                 size="lg"
                 onPress={handleQuickSell}
               />
-              <GlowButton title="Cancel" variant="ghost" size="md" onPress={() => setSellModalVisible(false)} />
+              <GlowButton title="Cancel" variant="ghost" size="md" onPress={() => { setSellModalVisible(false); setSellShowCamera(true); }} />
             </View>
           </View>
         </View>

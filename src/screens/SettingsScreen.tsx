@@ -6,9 +6,11 @@ import {
   Alert,
   Animated,
   Switch,
+  ActivityIndicator,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import * as Updates from "expo-updates";
 import { useAuthStore } from "@/stores/authStore";
 import { useShops } from "@/hooks/useShops";
 import { GlowButton, GlassCard, FloatingOrbs } from "@/components/UI";
@@ -30,6 +32,12 @@ export default function SettingsScreen() {
   const [biometricEnabled, setBiometricEnabledState] = useState(false);
   const [biometricLabel, setBiometricLabel] = useState("Biometric");
 
+  // Update state
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [currentVersion, setCurrentVersion] = useState("");
+
   // Animations
   const fadeIn = useRef(new Animated.Value(0)).current;
 
@@ -41,7 +49,60 @@ export default function SettingsScreen() {
     }).start();
 
     checkBiometrics();
+    checkForUpdates();
   }, []);
+
+  const checkForUpdates = async () => {
+    try {
+      if (__DEV__) return; // Skip in dev mode
+      const update = await Updates.checkForUpdateAsync();
+      setUpdateAvailable(update.isAvailable);
+      const version = (update.manifest as any)?.version || (update.manifest as any)?.sdkVersion || "";
+      setCurrentVersion(version);
+    } catch (error) {
+      console.log("Update check skipped:", error);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setUpdateChecking(true);
+    try {
+      if (__DEV__) {
+        Alert.alert("Dev Mode", "Updates are only available in production builds.");
+        return;
+      }
+      const update = await Updates.checkForUpdateAsync();
+      if (update.isAvailable) {
+        setUpdateAvailable(true);
+        Alert.alert(
+          "Update Available",
+          "A new version is available. Would you like to download and install it now?",
+          [
+            { text: "Later", style: "cancel" },
+            { text: "Install Now", onPress: handleApplyUpdate },
+          ]
+        );
+      } else {
+        Alert.alert("Up to Date", "You are running the latest version.");
+      }
+    } catch (error) {
+      console.log("Update check error:", error);
+      Alert.alert("Check Failed", "Could not check for updates. Please try again.");
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
+  const handleApplyUpdate = async () => {
+    setDownloading(true);
+    try {
+      await Updates.fetchUpdateAsync();
+      await Updates.reloadAsync();
+    } catch (error) {
+      setDownloading(false);
+      Alert.alert("Download Failed", "Could not download the update. Please try again later.");
+    }
+  };
 
   const checkBiometrics = async () => {
     try {
@@ -196,6 +257,59 @@ export default function SettingsScreen() {
                   </Text>
                 </View>
               </View>
+            </View>
+          )}
+        </GlassCard>
+      </Animated.View>
+
+      {/* App Updates */}
+      <Animated.View style={{ opacity: fadeIn }}>
+        <GlassCard className="mx-4 mt-4 p-5">
+          <View className="flex-row items-center mb-4">
+            <Ionicons name="cloud-download" size={20} color="#22c55e" />
+            <Text className="text-white font-semibold text-lg ml-3">
+              App Updates
+            </Text>
+          </View>
+
+          {updateAvailable ? (
+            <View>
+              <View className="flex-row items-center p-3 rounded-xl bg-green-500/10 mb-3">
+                <Ionicons name="arrow-up-circle" size={20} color="#22c55e" />
+                <Text className="text-green-400 font-medium ml-2">New version available</Text>
+              </View>
+              <GlowButton
+                title={downloading ? "Installing..." : "Download & Install"}
+                icon="download"
+                variant="success"
+                size="md"
+                onPress={handleApplyUpdate}
+                loading={downloading}
+                disabled={downloading}
+              />
+            </View>
+          ) : (
+            <View>
+              <View className="flex-row items-center justify-between py-3">
+                <View className="flex-1">
+                  <Text className="text-white text-sm font-medium">
+                    Auto-update on launch
+                  </Text>
+                  <Text className="text-gray-500 text-xs mt-1">
+                    App checks for updates every time it opens
+                  </Text>
+                </View>
+                <Ionicons name="checkmark-circle" size={20} color="#22c55e" />
+              </View>
+              <GlowButton
+                title="Check for Updates"
+                icon="refresh"
+                variant="ghost"
+                size="md"
+                onPress={handleCheckUpdate}
+                loading={updateChecking}
+                disabled={updateChecking}
+              />
             </View>
           )}
         </GlassCard>
