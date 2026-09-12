@@ -37,6 +37,9 @@ export default function SettingsScreen() {
   const [updateChecking, setUpdateChecking] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [currentVersion, setCurrentVersion] = useState("");
+  const [lastCheckTime, setLastCheckTime] = useState("");
+  const [runtimeVersion, setRuntimeVersion] = useState("");
+  const [showDebug, setShowDebug] = useState(false);
 
   // Animations
   const fadeIn = useRef(new Animated.Value(0)).current;
@@ -52,6 +55,12 @@ export default function SettingsScreen() {
     checkForUpdates();
   }, []);
 
+  useEffect(() => {
+    try {
+      setRuntimeVersion(Updates.runtimeVersion ?? "unknown");
+    } catch {}
+  }, []);
+
   const checkForUpdates = async () => {
     try {
       if (__DEV__) return; // Skip in dev mode
@@ -59,6 +68,7 @@ export default function SettingsScreen() {
       setUpdateAvailable(update.isAvailable);
       const version = (update.manifest as any)?.version || (update.manifest as any)?.sdkVersion || "";
       setCurrentVersion(version);
+      setLastCheckTime(new Date().toLocaleTimeString());
     } catch (error) {
       console.log("Update check skipped:", error);
     }
@@ -271,6 +281,37 @@ export default function SettingsScreen() {
               App Updates
             </Text>
           </View>
+
+          {/* OTA Debug Info */}
+          {__DEV__ && (
+            <View className="mb-4 p-3 rounded-xl bg-yellow-500/10 border border-yellow-500/20">
+              <View className="flex-row items-center justify-between mb-2">
+                <Text className="text-yellow-400 text-xs font-bold">OTA DEBUG</Text>
+                <Text
+                  className="text-yellow-400 text-xs"
+                  onPress={() => setShowDebug(!showDebug)}
+                >
+                  {showDebug ? "Hide" : "Show"}
+                </Text>
+              </View>
+              {showDebug && (
+                <View className="space-y-1">
+                  <Text className="text-gray-400 text-xs">
+                    Runtime: {runtimeVersion || "N/A"}
+                  </Text>
+                  <Text className="text-gray-400 text-xs">
+                    Last check: {lastCheckTime || "Never"}
+                  </Text>
+                  <Text className="text-gray-400 text-xs">
+                    Update available: {updateAvailable ? "Yes" : "No"}
+                  </Text>
+                  <Text className="text-gray-400 text-xs">
+                    Branch: production
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
 
           {updateAvailable ? (
             <View>

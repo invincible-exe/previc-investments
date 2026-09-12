@@ -39,7 +39,7 @@
         "android.permission.INTERNET"
       ],
       "runtimeVersion": {
-        "policy": "appVersion"
+        "policy": "nativeVersion"
       }
     },
     "web": {
@@ -84,7 +84,7 @@
       "fallbackToCacheTimeout": 0
     },
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "nativeVersion"
     }
   }
 }
